@@ -33,6 +33,15 @@ credentials, so fetch their commits from there, review them and push yourself.
 Run git in your own copy, not in the agent's: an agent can change its clone's git
 settings, and those can make git run programs as you.
 
+To take an agent's work, add its clone as a remote once, then fetch and review:
+
+```
+git remote add blog ~/agents/blog          # or robo:agents/blog, over ssh
+git fetch blog
+git log -p ..blog/main
+git merge blog/main
+```
+
 `agentctl remove blog` keeps the agent's login, conversations and clone, and
 adding it again picks them up. `agentctl remove blog --purge` deletes them too,
 after listing commits you have not fetched.
