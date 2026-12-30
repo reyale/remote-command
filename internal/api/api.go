@@ -73,6 +73,28 @@ type AddRequest struct {
 	CPUs     float64 `json:"cpus,omitempty"`
 }
 
+// CreateRequest adds an agent from the website.
+type CreateRequest struct {
+	Type string `json:"type"`
+	Repo string `json:"repo"`
+}
+
+type SignInRequest struct {
+	Auth  string `json:"auth"`
+	Key   string `json:"key,omitempty"`
+	Trust bool   `json:"trust"` // the owner agrees that the agent trusts its repository
+}
+
+type SignInCode struct {
+	Code string `json:"code"`
+}
+
+type SignInStatus struct {
+	State   string `json:"state"` // "none", "working", "done" or "failed"
+	URL     string `json:"url,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
 type StateRequest struct {
 	State string `json:"state"` // "on" or "off"
 }

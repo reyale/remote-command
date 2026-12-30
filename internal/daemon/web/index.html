@@ -42,7 +42,8 @@
   <section class="group">
     <div class="top"><h2></h2><span class="state"><i></i><span></span></span></div>
     <ul class="agents"></ul>
-    <p class="empty" hidden>No agents yet. Add one on this host with <code>agentctl add</code>.</p>
+    <p class="empty" hidden>No agents yet.</p>
+    <button class="add">Add agent</button>
   </section>
 </template>
 
@@ -83,6 +84,40 @@
     <p class="hint" id="limits-hint"></p>
     <p class="error" id="limits-error" role="alert"></p>
     <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="add" aria-labelledby="add-title">
+  <form id="add-form" autocomplete="off">
+    <h2 id="add-title"></h2>
+    <div id="add-new">
+      <label for="add-name">Name</label>
+      <input id="add-name" maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" title="a-z, 0-9 and dashes" autocapitalize="none" spellcheck="false">
+      <label for="add-type">Type</label>
+      <select id="add-type"><option value="claude">Claude</option><option value="codex">Codex</option></select>
+      <label for="add-repo">Repository</label>
+      <select id="add-repo"></select>
+      <input id="add-url" placeholder="https:// or git@ address" aria-label="Repository address" autocapitalize="none" spellcheck="false">
+      <p class="hint">The agent works in its own clone, so yours stays as it is.</p>
+    </div>
+    <label for="add-auth">Sign in with</label>
+    <select id="add-auth"></select>
+    <input id="add-key" type="password" placeholder="API key" aria-label="API key" autocomplete="off">
+    <label class="check"><input id="add-trust" type="checkbox" required> <span>I trust this repository. Its own settings can make the agent run commands inside its container.</span></label>
+    <p class="error" id="add-error" role="alert"></p>
+    <div class="buttons"><button type="button" class="add-cancel">Cancel</button><button class="primary" id="add-ok"></button></div>
+  </form>
+  <form id="code-form" autocomplete="off" hidden>
+    <h2 id="code-title"></h2>
+    <p id="code-wait" role="status"></p>
+    <div id="code-steps" hidden>
+      <p>1. Open the sign-in page and approve it.</p>
+      <a id="code-link" class="button" target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+      <label for="code">2. Paste the code it shows</label>
+      <input id="code" autocapitalize="none" spellcheck="false" autocomplete="one-time-code">
+    </div>
+    <p class="error" id="code-error" role="alert"></p>
+    <div class="buttons"><button type="button" class="add-cancel" id="code-cancel">Cancel</button><button class="primary" id="code-ok">Finish</button></div>
   </form>
 </dialog>
 

@@ -53,7 +53,7 @@ const looks = {
 function note(a) {
   if (problems.has(a.key)) return problems.get(a.key);
   if (a.state === "failed") return "It kept crashing, so it was stopped. Open Screen to see why, then turn it on again.";
-  if (a.state === "needs setup") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
+  if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
   return "";
 }
 
@@ -89,6 +89,8 @@ function render(hosts) {
     g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
+    g.querySelector(".add").hidden = !live || !!h.error;
+    g.querySelector(".add").onclick = () => openAdd(h);
     g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
     renderAgents(g.querySelector(".agents"), all.filter((a) => a.hostID === h.id));
   });
@@ -129,8 +131,9 @@ function renderAgents(list, agents) {
     set(".note", note(a));
     el.querySelector(".note").hidden = !note(a);
     el.querySelector(".note").classList.toggle("error", problems.has(a.key));
-    set(".power", up ? "Turn off" : "Turn on");
-    el.querySelector(".power").disabled = !a.live || !!doing || !a.auth;
+    const unsigned = a.state === "needs setup";
+    set(".power", unsigned ? "Sign in" : up ? "Turn off" : "Turn on");
+    el.querySelector(".power").disabled = !a.live || !!doing || (unsigned ? a.type === "agy" : !a.auth);
     el.querySelector(".restart").disabled = !a.live || !!doing || !a.on;
     el.querySelector(".limits").disabled = !a.live || !!doing || !a.memory_mb;
     el.querySelector(".talks").hidden = a.type !== "claude";
@@ -218,6 +221,7 @@ function ask(title, text, ok) {
 const interrupts = "Anything it is doing now is interrupted. Its conversation is kept.";
 
 async function power(a) {
+  if (a.state === "needs setup") return openAdd(null, a);
   if (["running", "restarting", "started outside agentctl"].includes(a.state)) {
     if (await ask(`Turn off ${title(a)}?`, interrupts, "Turn off")) change(a, "turning off…", "PUT", "state", { state: "off" });
   } else {
@@ -254,6 +258,173 @@ $("limits-form").onsubmit = async (e) => {
     if (err instanceof SignedOut) return showLogin();
     $("limits-error").textContent = err.message;
   }
+};
+
+let adding = 0; // counts openings of the dialog, so that late replies are dropped
+const hostPath = (id, sub) => `/v1/hosts/${encodeURIComponent(id)}/${sub}`;
+
+// openAdd asks for a new agent on a host, or for the sign-in of the given one.
+async function openAdd(host, agent) {
+  const mine = ++adding;
+  $("add-form").reset();
+  $("add-form").hidden = false;
+  $("code-form").hidden = true;
+  $("add-title").textContent = agent ? `Sign in ${title(agent)}` : `Add an agent on ${host.name}`;
+  $("add-ok").textContent = agent ? "Sign in" : "Add";
+  $("add-error").textContent = "";
+  $("add-new").hidden = !!agent;
+  $("add-name").required = !agent;
+  $("add-ok").disabled = false;
+  const type = () => (agent ? agent.type : $("add-type").value);
+  const show = () => {
+    const other = !agent && $("add-repo").value === "";
+    $("add-url").hidden = !other;
+    $("add-url").required = other;
+    const key = $("add-auth").value === "apikey";
+    $("add-key").hidden = !key;
+    $("add-key").required = key;
+  };
+  const methods = () => {
+    const all = [new Option("API key (no phone app)", "apikey")];
+    if (type() === "claude") all.unshift(new Option("Claude account (phone app)", "account"));
+    $("add-auth").replaceChildren(...all);
+    show();
+  };
+  $("add-type").onchange = methods;
+  $("add-repo").onchange = $("add-auth").onchange = show;
+  $("add-repo").replaceChildren(new Option("Another address…", ""));
+  methods();
+  $("add-form").onsubmit = (e) => {
+    e.preventDefault();
+    submitAdd(mine, host, agent, type());
+  };
+  if (!$("add").open) $("add").showModal();
+  if (agent) {
+    // A phone may have reloaded this page while the sign-in page was open.
+    const s = await call("GET", agentPath(agent, "signin")).catch(() => null);
+    if (s && s.state === "working" && mine === adding) followSignIn(mine, agent, () => openAdd(host, agent));
+    return;
+  }
+  const repos = await call("GET", hostPath(host.id, "repos")).catch(() => []);
+  if (mine !== adding || $("add-url").value) return;
+  $("add-repo").prepend(...repos.map((r) => new Option(r.replace(/^\/home\/[^/]+\//, "~/"), r)));
+  $("add-repo").selectedIndex = 0;
+  show();
+}
+
+async function submitAdd(mine, host, agent, type) {
+  const fail = (e) => {
+    if (e instanceof SignedOut) {
+      $("add").close();
+      return showLogin();
+    }
+    if (mine !== adding) return;
+    $("add-error").textContent = e instanceof TypeError ? "The connection dropped. Check the list of agents before trying again." : e.message;
+    $("add-ok").disabled = false;
+    $("add-ok").textContent = agent ? "Sign in" : "Add";
+    refresh();
+  };
+  const auth = $("add-auth").value;
+  const key = auth === "apikey" ? $("add-key").value : "";
+  $("add-error").textContent = "";
+  $("add-ok").disabled = true;
+  try {
+    if (!agent) {
+      const name = $("add-name").value;
+      const path = `agents/${encodeURIComponent(name)}`;
+      $("add-ok").textContent = "Cloning…";
+      const a = await call("POST", hostPath(host.id, `${path}/create`), { type, repo: $("add-repo").value || $("add-url").value.trim() });
+      agent = { ...a, hostID: host.id, hostName: host.name, hostSelf: host.self, key: `${host.id}/${name}` };
+      refresh();
+      if (a.auth) {
+        // It was removed earlier and is still signed in.
+        if (mine === adding) $("add").close();
+        return change({ ...agent, live: true }, "turning on…", "PUT", "state", { state: "on" });
+      }
+      if (mine !== adding) return; // closed meanwhile; its card offers to sign in
+      $("add-title").textContent = `Sign in ${title(agent)}`;
+      $("add-new").hidden = true;
+      $("add-name").required = $("add-url").required = false;
+      $("add-form").onsubmit = (e) => {
+        e.preventDefault();
+        submitAdd(mine, host, agent, type);
+      };
+    }
+    $("add-ok").textContent = "Signing in…";
+    await call("POST", agentPath(agent, "signin"), { auth, key, trust: $("add-trust").checked }).catch((e) => {
+      if (!(e instanceof TypeError)) throw e; // a dropped connection; the status tells
+    });
+  } catch (e) {
+    return fail(e);
+  }
+  $("add-key").value = "";
+  if (mine === adding) followSignIn(mine, agent, fail);
+}
+
+// followSignIn shows the sign-in link and waits until the agent is signed in.
+async function followSignIn(mine, agent, fail) {
+  $("add-form").hidden = true;
+  $("code-form").hidden = false;
+  $("code-steps").hidden = true;
+  $("code-title").textContent = `Sign in ${title(agent)}`;
+  $("code-wait").textContent = "Starting…";
+  $("code-error").textContent = "";
+  $("code").value = "";
+  $("code-ok").hidden = true;
+  $("code-cancel").onclick = () => {
+    $("add").close();
+    call("DELETE", agentPath(agent, "signin")).catch(() => {});
+  };
+  $("code-form").onsubmit = async (e) => {
+    e.preventDefault();
+    const code = $("code").value.trim();
+    if (!code) return;
+    $("code-ok").disabled = true;
+    $("code-error").textContent = "";
+    try {
+      await call("POST", agentPath(agent, "signin/code"), { code });
+      $("code").value = "";
+      $("code-wait").textContent = "Checking the code…";
+    } catch (err) {
+      if (mine === adding) $("code-error").textContent = err instanceof TypeError ? "The connection dropped. If nothing happens, try again." : err.message;
+    }
+    $("code-ok").disabled = false;
+  };
+  for (;;) {
+    let s = null;
+    try {
+      s = await call("GET", agentPath(agent, "signin"));
+    } catch (e) {
+      if (e instanceof SignedOut) return fail(e);
+    }
+    if (mine !== adding) return;
+    if (s && s.state === "done") {
+      $("add").close();
+      return refresh();
+    }
+    if (s && s.state !== "working") {
+      $("add-form").hidden = false;
+      $("code-form").hidden = true;
+      return fail(new Error(s.message || "Signing in did not start. Try again."));
+    }
+    if (s && s.url) {
+      if ($("code-steps").hidden) $("code-wait").textContent = "";
+      $("code-steps").hidden = false;
+      $("code-ok").hidden = false;
+      $("code-link").href = s.url;
+      if (s.message && !/success|finished/i.test(s.message)) {
+        $("code-error").textContent = s.message;
+        $("code-wait").textContent = "";
+      }
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+$("add-form").querySelector(".add-cancel").onclick = () => $("add").close();
+$("add").onclose = () => {
+  adding++;
+  $("add-key").value = $("code").value = "";
+  refresh();
 };
 
 let talksFor = "";

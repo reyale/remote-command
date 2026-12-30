@@ -69,6 +69,16 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #screen-note { color: var(--soft); font-size: .9375rem; margin-top: 8px; }
 #screen-note:empty { display: none; }
 #screen-note.error { color: var(--bad); }
+.group > .add { margin-top: 12px; }
+select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 12px; width: 100%; }
+#add-url, #add-key { margin-top: 8px; }
+#add .hint, #code-wait { margin-top: 8px; }
+#add .error { margin-top: 12px; }
+#add .error:empty { display: none; }
+#code-steps p { margin-top: 12px; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; font-size: .9375rem; }
+.check input { width: 22px; height: 22px; min-height: 0; margin: 0; flex: none; }
+a.button { display: grid; place-items: center; min-height: 44px; margin-top: 8px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 500; text-decoration: none; }
 .keys { display: flex; gap: 6px; margin-top: 10px; }
 .keys button { flex: 1 1 auto; padding: 0 6px; min-width: 0; }
 #screen-form { display: flex; gap: 8px; margin-top: 8px; align-items: flex-end; }

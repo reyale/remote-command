@@ -238,6 +238,39 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		reply(w, v, err)
 	})
+	m.HandleFunc("GET /v1/repos", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.Repos(), nil)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/create", func(w http.ResponseWriter, r *http.Request) {
+		var v api.Agent
+		q, err := decode[api.CreateRequest](r)
+		if err == nil {
+			v, err = d.Create(bg(r), name(r), q)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/signin", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.SignInStatus(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/signin", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.SignInRequest](r)
+		if err == nil {
+			err = d.SignIn(bg(r), name(r), q)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("DELETE /v1/agents/{name}/signin", func(w http.ResponseWriter, r *http.Request) {
+		d.SignInCancel(name(r))
+		reply(w, nil, nil)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/signin/code", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.SignInCode](r)
+		if err == nil {
+			err = d.SignInCode(bg(r), name(r), q.Code)
+		}
+		reply(w, nil, err)
+	})
 	m.HandleFunc("GET /v1/agents/{name}/logs", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.Logs(r.Context(), name(r))
 		reply(w, v, err)

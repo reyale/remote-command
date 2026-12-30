@@ -36,6 +36,7 @@ type Config struct {
 	Prefix    string // container name prefix
 	Owner     string // label that marks this daemon's containers
 	WebAddr   string // where the website listens once it is on
+	Repos     string // where the website looks for repositories to clone
 	Discovery string // multicast address for finding other hosts, or "off"
 }
 
@@ -44,9 +45,12 @@ func DefaultConfig(home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
+	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", Repos: user, WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
 	if v := os.Getenv("AGENTCTL_CLONES"); v != "" {
 		c.CloneDir = v
+	}
+	if v := os.Getenv("AGENTCTL_REPOS"); v != "" {
+		c.Repos = v
 	}
 	if v := os.Getenv("AGENTCTL_PREFIX"); v != "" {
 		c.Prefix = v
@@ -75,6 +79,8 @@ type Daemon struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+
+	signIns map[string]*signInJob // guarded by mu
 }
 
 // userError is a mistake by the caller, not a fault in the daemon.
@@ -99,6 +105,7 @@ func New(cfg Config) (*Daemon, error) {
 		hostMB:   int64(uint64(si.Totalram) * uint64(si.Unit) / (1 << 20)),
 		hostCPUs: runtime.NumCPU(),
 		locks:    map[string]*sync.Mutex{},
+		signIns:  map[string]*signInJob{},
 	}
 	if d.notify, err = openNotifier(d); err != nil {
 		return nil, fmt.Errorf("reading the notification settings: %w", err)
@@ -542,31 +549,42 @@ func (d *Daemon) Attach(ctx context.Context, name string) (api.Command, error) {
 // SetupCommand is the sign-in container for the client to run, since signing in
 // needs the owner's terminal. The client adds -t when it has one.
 func (d *Daemon) SetupCommand(ctx context.Context, name, auth string) (api.Command, error) {
+	box, err := d.setupBox(ctx, name, auth)
+	if err != nil {
+		return api.Command{}, err
+	}
+	argv := append([]string{"docker", "run", "--rm", "-i", "--name", d.setupName(name)}, box...)
+	return api.Command{Argv: append(argv, "agent-setup")}, nil
+}
+
+func (d *Daemon) setupName(name string) string { return d.cname(name) + "-setup" }
+
+// setupBox returns the docker arguments of the container that signs an agent in,
+// up to and including the image.
+func (d *Daemon) setupBox(ctx context.Context, name, auth string) ([]string, error) {
 	if auth != api.AuthAccount && auth != api.AuthAPIKey {
-		return api.Command{}, badf("sign-in method must be account or apikey")
+		return nil, badf("sign-in method must be account or apikey")
 	}
 	a, err := d.Get(ctx, name)
 	if err != nil {
-		return api.Command{}, err
+		return nil, err
 	}
 	switch a.State {
 	case "running", "restarting", "started outside agentctl":
-		return api.Command{}, badf("%s is running; run agentctl off %s before changing its sign-in", name, name)
+		return nil, badf("%s is running; run agentctl off %s before changing its sign-in", name, name)
 	}
 	r, err := d.agent(name)
 	if err != nil {
-		return api.Command{}, err
+		return nil, err
 	}
 	if r.Type == "codex" && auth == api.AuthAccount {
-		return api.Command{}, badf("Codex with a ChatGPT account is not built yet; use --api-key")
+		return nil, badf("Codex with a ChatGPT account is not built yet; use --api-key")
 	}
 	id, err := d.imageID(ctx, r.Image)
 	if err != nil {
-		return api.Command{}, err
+		return nil, err
 	}
-	argv := append([]string{"docker", "run", "--rm", "-i", "--name", d.cname(name) + "-setup"}, d.boxArgs(r)...)
-	argv = append(argv, "--env", "AGENT_AUTH="+auth, id, "agent-setup")
-	return api.Command{State: a.State, Argv: argv}, nil
+	return append(d.boxArgs(r), "--env", "AGENT_AUTH="+auth, id), nil
 }
 
 func (d *Daemon) SetAuth(name, auth string) error {

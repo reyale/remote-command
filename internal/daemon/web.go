@@ -396,8 +396,8 @@ func (w *website) logout(rw http.ResponseWriter, r *http.Request) {
 	reply(rw, nil, err)
 }
 
-// webCalls is the part of the API that the website may use. Adding and removing
-// agents and changing sign-ins are left to the command line on purpose.
+// webCalls is the part of the API that the website may use. Removing agents and
+// sharing folders with them are left to the command line on purpose.
 var webCalls = []string{
 	"GET /v1/agents",
 	"GET /v1/hosts",
@@ -416,6 +416,12 @@ var webCalls = []string{
 	"PUT /v1/hosts/{host}/agents/{name}/limits",
 	"GET /v1/hosts/{host}/agents/{name}/logs",
 	"POST /v1/hosts/{host}/agents/{name}/input",
+	"GET /v1/hosts/{host}/repos",
+	"POST /v1/hosts/{host}/agents/{name}/create",
+	"GET /v1/hosts/{host}/agents/{name}/signin",
+	"POST /v1/hosts/{host}/agents/{name}/signin",
+	"DELETE /v1/hosts/{host}/agents/{name}/signin",
+	"POST /v1/hosts/{host}/agents/{name}/signin/code",
 }
 
 func (w *website) handler() http.Handler {

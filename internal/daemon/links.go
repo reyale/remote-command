@@ -969,6 +969,17 @@ func (d *Daemon) clusterHandler() http.Handler {
 			d.links.forward(w, r, h, "/v1/doctor")
 		}
 	})
+	m.HandleFunc("GET /v1/hosts/{host}/repos", func(w http.ResponseWriter, r *http.Request) {
+		h, self, err := d.links.find(r.PathValue("host"))
+		switch {
+		case err != nil:
+			reply(w, nil, err)
+		case self:
+			reply(w, d.Repos(), nil)
+		default:
+			d.links.forward(w, r, h, "/v1/repos")
+		}
+	})
 	for _, x := range peerCalls {
 		method, sub := x[0], x[1]
 		m.HandleFunc(method+" /v1/hosts/{host}/agents/{name}"+sub, func(w http.ResponseWriter, r *http.Request) {
@@ -999,6 +1010,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
 	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"},
+	{"POST", "/create"}, {"GET", "/signin"}, {"POST", "/signin"}, {"DELETE", "/signin"}, {"POST", "/signin/code"},
 }
 
 // peerHandler serves linked hosts.
@@ -1040,6 +1052,7 @@ func (l *links) peerHandler() http.Handler {
 		reply(w, out, nil)
 	})
 	m.Handle("GET /v1/doctor", own)
+	m.Handle("GET /v1/repos", own)
 	m.HandleFunc("POST /v1/peer/leave", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, l.drop(peerID(r)))
 	})

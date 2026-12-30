@@ -679,3 +679,108 @@ func TestInput(t *testing.T) {
 		return sh(t, "docker", "inspect", "-f", "{{.RestartCount}}", c) == "1"
 	})
 }
+
+// created is an agent made the way the website does it.
+func created(t *testing.T, typ, image string) (*Daemon, string) {
+	t.Helper()
+	d := newDaemon(t)
+	id := strings.ToLower(rand.Text()[:12])
+	d.cfg.Prefix, d.cfg.Owner, d.cfg.Repos = "agentctl-test-"+id+"-", "test-"+id, t.TempDir()
+	src := filepath.Join(d.cfg.Repos, "src")
+	sh(t, "git", "init", "-q", src)
+	sh(t, "git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first")
+	t.Cleanup(func() {
+		exec.Command("docker", "rm", "-f", d.cname("a"), d.setupName("a")).Run()
+		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
+	})
+	a, err := d.Create(t.Context(), "a", api.CreateRequest{Type: typ, Repo: d.Repos()[0]})
+	if err != nil || a.State != "needs setup" || a.Image != DefaultImage {
+		t.Fatalf("%+v %v", a, err)
+	}
+	r, _ := d.store.get("a")
+	r.Image, r.MemoryMB, r.CPUs = image, 1024, 1
+	if err := d.store.put(r); err != nil {
+		t.Fatal(err)
+	}
+	return d, d.cname("a")
+}
+
+func signInState(t *testing.T, d *Daemon) api.SignInStatus {
+	t.Helper()
+	s, err := d.SignInStatus(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestSignInFromTheWebsite(t *testing.T) {
+	t.Parallel()
+	for _, x := range [][2]string{{"claude", api.AuthAccount}, {"claude", api.AuthAPIKey}, {"codex", api.AuthAPIKey}} {
+		t.Run(x[0]+" "+x[1], func(t *testing.T) {
+			t.Parallel()
+			d, c := created(t, x[0], testImage)
+			q := api.SignInRequest{Auth: x[1], Key: "sk-test-key"}
+			if err := d.SignIn(t.Context(), "a", q); err == nil {
+				t.Error("signed in without trust")
+			}
+			q.Trust = true
+			if err := d.SignIn(t.Context(), "a", q); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it is signed in", 20*time.Second, func() bool { return signInState(t, d).State != "working" })
+			if s := signInState(t, d); s.State != "done" {
+				t.Fatalf("%+v", s)
+			}
+			ready(t, d)
+			if got := stateOf(t, d); got != "running" {
+				t.Errorf("it is %s", got)
+			}
+			if a, _ := d.Get(t.Context(), "a"); a.Auth != x[1] {
+				t.Errorf("signed in with %q", a.Auth)
+			}
+			if !gone(t, "container", "inspect", d.setupName("a")) {
+				t.Error("the sign-in container is still there")
+			}
+			if out := sh(t, "docker", "inspect", c); strings.Contains(out, "sk-test-key") {
+				t.Error("the key is in the container's settings")
+			}
+			if err := d.SignIn(t.Context(), "a", q); err == nil {
+				t.Error("signed in again while running")
+			}
+		})
+	}
+}
+
+// TestRealClaudeSignIn checks what the real CLI prints, up to a wrong code.
+func TestRealClaudeSignIn(t *testing.T) {
+	t.Parallel()
+	d, _ := created(t, "claude", DefaultImage)
+	q := api.SignInRequest{Auth: api.AuthAccount, Trust: true}
+	if err := d.SignIn(t.Context(), "a", q); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "there is a link", 30*time.Second, func() bool { return signInState(t, d).URL != "" })
+	if s := signInState(t, d); s.Message != "" {
+		t.Errorf("%+v", s)
+	}
+	if err := d.SignIn(t.Context(), "a", q); err == nil {
+		t.Error("started twice")
+	}
+	if err := d.SignInCode(t.Context(), "a", "x; rm y"); err == nil {
+		t.Error("typed something that is not a code")
+	}
+	if err := d.SignInCode(t.Context(), "a", "wrong-code"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it says that the code is wrong", 15*time.Second, func() bool { return signInState(t, d).Message != "" })
+	if s := signInState(t, d); s.State != "working" || strings.Contains(s.Message, "wrong-code") {
+		t.Errorf("%+v", s)
+	}
+	d.SignInCancel("a")
+	eventually(t, "it is cancelled", 10*time.Second, func() bool { return signInState(t, d).State == "failed" })
+	eventually(t, "its container is gone", 10*time.Second, func() bool { return gone(t, "container", "inspect", d.setupName("a")) })
+	if got := stateOf(t, d); got != "needs setup" {
+		t.Errorf("it is %s", got)
+	}
+}
