@@ -281,7 +281,7 @@ func TestPasswordIsShared(t *testing.T) {
 
 func TestStatusMessages(t *testing.T) {
 	as := []api.Agent{
-		{Name: "blog", Type: "claude", State: "running", On: true, RemoteControl: true, Activity: api.ActivityWaiting},
+		{Name: "blog", Type: "claude", State: "running", On: true, RemoteControl: true, Activity: api.ActivityWaiting, UsedCPUs: 1.25, UsedMemoryMB: 3000},
 		{Name: "x", Type: "agy", State: "needs setup"},
 		{Name: "y", Type: "claude", State: "running", On: true, Activity: api.ActivityError},
 	}
@@ -293,7 +293,10 @@ func TestStatusMessages(t *testing.T) {
 	if _, ok := decodeBeat(append(p, make([]byte, 96)...)); ok {
 		t.Error("a status was taken for an announcement")
 	}
-	for n := range p {
+	if _, _, old, ok := decodeStatus(p[:len(p)-18]); !ok || len(old) != 3 || old[0].UsedCPUs != 0 {
+		t.Errorf("without usage, as from an older version: %+v %v", old, ok)
+	}
+	for n := range len(p) - 18 {
 		if _, _, _, ok := decodeStatus(p[:n]); ok {
 			t.Errorf("accepted the first %d bytes", n)
 		}
@@ -302,7 +305,7 @@ func TestStatusMessages(t *testing.T) {
 	for range 1000 {
 		many = append(many, as[0])
 	}
-	if p := encodeStatus(hostID{}, 1, many); len(p) > maxStatus {
+	if p := encodeStatus(hostID{}, 1, many); len(p) > 2*maxStatus {
 		t.Errorf("%d bytes", len(p))
 	}
 }

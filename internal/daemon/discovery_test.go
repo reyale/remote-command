@@ -55,9 +55,12 @@ func TestBadBeatsAreDropped(t *testing.T) {
 
 func FuzzDecodeBeat(f *testing.F) {
 	f.Add(beat{Type: typeBeat, Name: "robo"}.encode())
+	f.Add(beat{Type: typeBeat, Name: "robo", Gauges: gauges{CPU: 255, MemoryMB: 1, UsedMB: 9}}.encode())
 	f.Fuzz(func(t *testing.T, p []byte) {
 		if b, ok := decodeBeat(p); ok && !hostName.MatchString(b.Name) {
 			t.Errorf("bad name %q", b.Name)
+		} else if m := b.Gauges.metrics(); ok && m != nil && (m.CPUPercent > 100 || m.DiskPercent > 100 || m.MemoryUsedMB > m.MemoryMB) {
+			t.Errorf("impossible figures: %+v", m)
 		}
 	})
 }

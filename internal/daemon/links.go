@@ -74,6 +74,7 @@ type contact struct {
 	heard    int64 // the same for the last broadcast since then
 	updated  time.Time
 	memoryMB int64
+	metrics  *api.Metrics
 	cpus     int
 }
 
@@ -535,6 +536,8 @@ type checkMessage struct {
 	Rev      int64       `json:"rev"`
 	MemoryMB int64       `json:"memory_mb"`
 	CPUs     int         `json:"cpus"`
+
+	Metrics *api.Metrics `json:"metrics,omitempty"`
 }
 
 func (l *links) greeting() checkMessage {
@@ -733,7 +736,7 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 		c = &contact{}
 		l.contacts[h.ID] = c
 	}
-	c.status, c.last, c.memoryMB, c.cpus = "online", time.Now(), m.MemoryMB, m.CPUs
+	c.status, c.last, c.memoryMB, c.cpus, c.metrics = "online", time.Now(), m.MemoryMB, m.CPUs, m.Metrics
 	if m.Error == "" && c.newer(m.Rev) {
 		c.agents, c.rev, c.updated, c.heard = m.Agents, m.Rev, c.last, 0
 	}
@@ -782,6 +785,7 @@ func (l *links) heardStatus(id string, rev int64, as []api.Agent) {
 		}
 		if ok {
 			o.State, o.On, o.RemoteControl, o.Activity = a.State, a.On, a.RemoteControl, a.Activity
+			o.UsedCPUs, o.UsedMemoryMB = a.UsedCPUs, a.UsedMemoryMB
 			a = o
 		}
 		out = append(out, a)
@@ -797,13 +801,19 @@ func (l *links) hosts() []api.Host {
 		x := api.Host{ID: h.ID, Name: h.Name, Address: h.Addr, Port: h.Port, Linked: true, Status: "connecting"}
 		l.mu.Lock()
 		if c := l.contacts[h.ID]; c != nil {
-			x.Status, x.LastSeen = c.status, c.last
+			x.Status, x.LastSeen, x.Metrics = c.status, c.last, c.metrics
 		}
 		l.mu.Unlock()
 		if b.last.After(x.LastSeen) {
 			x.LastSeen = b.last
 		}
 		x.Degraded = fresh && b.Status != statusOK
+		if m := b.Gauges.metrics(); fresh && m != nil {
+			x.Metrics = m
+		}
+		if x.Status != "online" {
+			x.Metrics = nil // old figures would mislead
+		}
 		out = append(out, x)
 	}
 	return out
@@ -1043,7 +1053,7 @@ func (l *links) peerHandler() http.Handler {
 			log.Printf("notification settings from %s: %v", q.Host.Name, err)
 		}
 		out := l.greeting()
-		out.MemoryMB, out.CPUs, out.Rev = l.d.hostMB, l.d.hostCPUs, time.Now().UnixNano()
+		out.MemoryMB, out.CPUs, out.Rev, out.Metrics = l.d.hostMB, l.d.hostCPUs, time.Now().UnixNano(), l.d.sampler.metrics()
 		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout-time.Second)
 		defer cancel()
 		if out.Agents, err = l.d.List(ctx); err != nil {

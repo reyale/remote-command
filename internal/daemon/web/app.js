@@ -89,6 +89,15 @@ function render(hosts) {
     g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
+    const m = live && h.metrics;
+    const load = g.querySelector(".load");
+    load.hidden = !m;
+    if (m) {
+      const bad = (m.conditions || []).map((c) => pressure[c] || c);
+      load.classList.toggle("warn", bad.length > 0);
+      const text = `CPU ${Math.round(m.cpu_percent)}% · Memory ${gb(m.memory_used_mb)} of ${gb(m.memory_mb)} GB · Disk ${Math.round(m.disk_percent)}%${bad.length ? ` · ${bad.join(", ")}` : ""}`;
+      if (load.textContent !== text) load.textContent = text;
+    }
     g.querySelector(".add").hidden = !live || !!h.error;
     g.querySelector(".add").onclick = () => openAdd(h);
     g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
@@ -126,7 +135,11 @@ function renderAgents(list, agents) {
     el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[shown] || ""}`;
     const signIn = a.auth === "account" ? "remote control" : a.auth === "apikey" ? "API key, no remote control" : "not signed in";
     // Limits come a moment after an agent on another host is first heard of.
-    set(".facts", a.memory_mb ? `${a.type} · ${signIn} · ${gb(a.memory_mb)} GB, ${a.cpus} CPUs` : a.type);
+    const using = a.live && a.used_memory_mb;
+    const limits = using
+      ? `using ${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB, ${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus} CPUs`
+      : `${gb(a.memory_mb)} GB, ${a.cpus} CPUs`;
+    set(".facts", a.memory_mb ? `${a.type} · ${signIn} · ${limits}` : a.type);
     set(".folder", a.dir);
     set(".note", note(a));
     el.querySelector(".note").hidden = !note(a);
@@ -155,6 +168,7 @@ function renderHosts(hosts) {
   );
 }
 
+const pressure = { DiskPressure: "low on disk", MemoryPressure: "short of memory", CPUPressure: "CPUs overloaded" };
 const gb = (mb) => Math.round((mb / 1024) * 10) / 10;
 
 async function refresh() {

@@ -36,6 +36,8 @@ type Agent struct {
 	State         string  `json:"state"`
 	RemoteControl bool    `json:"remote_control"`
 	Activity      string  `json:"activity,omitempty"` // while running, if the agent reports it
+	UsedCPUs      float64 `json:"used_cpus,omitempty"`
+	UsedMemoryMB  int64   `json:"used_memory_mb,omitempty"`
 }
 
 // What a running agent is doing.
@@ -130,7 +132,25 @@ type Host struct {
 	Status   string    `json:"status"`
 	Degraded bool      `json:"degraded"` // low on disk
 	LastSeen time.Time `json:"last_seen"`
+	Metrics  *Metrics  `json:"metrics,omitempty"`
 }
+
+// Metrics is how busy a host is.
+type Metrics struct {
+	CPUPercent   float64  `json:"cpu_percent"` // of all its CPUs together
+	Load         float64  `json:"load"`        // over one minute
+	MemoryMB     int64    `json:"memory_mb"`
+	MemoryUsedMB int64    `json:"memory_used_mb"`
+	DiskPercent  float64  `json:"disk_percent"`
+	Conditions   []string `json:"conditions,omitempty"` // what is wrong, if anything
+}
+
+// Conditions, named as Kubernetes names those of its nodes. It has no CPUPressure.
+const (
+	DiskPressure   = "DiskPressure"
+	MemoryPressure = "MemoryPressure"
+	CPUPressure    = "CPUPressure"
+)
 
 // HostAgents is a host with its agents. For a linked host that cannot be reached
 // they are the last ones known.

@@ -64,6 +64,13 @@ conversation.
 `agentctl ls` and the website show what each Claude agent is doing: ready,
 working, waiting for you, done, or stopped by an error.
 
+`agentctl top` shows how busy each host and agent is, and how much of each host is
+promised to agents. The figures are the kernel's own, from the places Prometheus's
+node_exporter and cAdvisor read, and hosts put theirs in their announcements. A
+host's condition is named as in Kubernetes: `DiskPressure` (under 5% free),
+`MemoryPressure` (under 5% available, or work waited for memory for 10% of the last
+minute) or `CPUPressure` (work waited for a CPU for half of it).
+
 To hear about it on your phone, use [ntfy](https://ntfy.sh):
 
 ```

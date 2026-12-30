@@ -46,6 +46,7 @@ type hostID [16]byte
 //
 //	0 magic "AGCT" | 4 version | 5 type | 6 length (2) | 8 host ID (16)
 //	24 HTTPS port (2) | 26 status | 27 reserved | 28 sequence (4) | 32 name (64)
+//	96 gauges (16), left out if there are none
 //
 // Later versions may only add fields at the end.
 type beat struct {
@@ -55,6 +56,7 @@ type beat struct {
 	Status byte
 	Seq    uint32
 	Name   string
+	Gauges gauges
 }
 
 func (b beat) encode() []byte {
@@ -67,6 +69,14 @@ func (b beat) encode() []byte {
 	p[26] = b.Status
 	binary.BigEndian.PutUint32(p[28:], b.Seq)
 	copy(p[32:96], b.Name)
+	if g := b.Gauges; g.MemoryMB > 0 {
+		p = append(p, g.CPU, g.Disk, g.Conditions, 0)
+		p = binary.BigEndian.AppendUint16(p, g.Load)
+		p = binary.BigEndian.AppendUint16(p, 0)
+		p = binary.BigEndian.AppendUint32(p, g.UsedMB)
+		p = binary.BigEndian.AppendUint32(p, g.MemoryMB)
+		binary.BigEndian.PutUint16(p[6:], uint16(len(p)))
+	}
 	return p
 }
 
@@ -77,7 +87,8 @@ func decodeBeat(p []byte) (beat, bool) {
 	if len(p) < beatSize || string(p[:4]) != "AGCT" || p[4] < beatVersion {
 		return beat{}, false
 	}
-	if n := int(binary.BigEndian.Uint16(p[6:])); n < beatSize || len(p) < n {
+	n := int(binary.BigEndian.Uint16(p[6:]))
+	if n < beatSize || len(p) < n {
 		return beat{}, false
 	}
 	b := beat{
@@ -85,6 +96,11 @@ func decodeBeat(p []byte) (beat, bool) {
 		Seq: binary.BigEndian.Uint32(p[28:]), Name: strings.TrimRight(string(p[32:96]), "\x00"),
 	}
 	copy(b.ID[:], p[8:24])
+	if n >= beatSize+gaugesSize {
+		g := p[beatSize:]
+		b.Gauges = gauges{CPU: g[0], Disk: g[1], Conditions: g[2], Load: binary.BigEndian.Uint16(g[4:]),
+			UsedMB: binary.BigEndian.Uint32(g[8:]), MemoryMB: binary.BigEndian.Uint32(g[12:])}
+	}
 	return b, (b.Type == typeBeat || b.Type == typeGoodbye) && hostName.MatchString(b.Name)
 }
 
@@ -228,7 +244,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 		return out[i].ID < out[j].ID
 	})
 	self := api.Host{ID: hex.EncodeToString(s.id[:]), Name: s.d.host, Self: true, Status: "this host",
-		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now}
+		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now, Metrics: s.d.sampler.metrics()}
 	for _, ip := range hostIPs() {
 		if ip.To4() != nil && !ip.IsLoopback() {
 			self.Address = ip.String()
@@ -263,7 +279,7 @@ func (s *discovery) run(ctx context.Context) {
 			st = statusPoorly
 		}
 		seq++
-		cast(beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.host}.encode())
+		cast(beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.host, Gauges: toGauges(s.d.sampler.metrics())}.encode())
 	}
 	last := ""
 	refresh := func() {

@@ -76,6 +76,7 @@ type Daemon struct {
 	found    *discovery
 	links    *links
 	notify   *notifier
+	sampler  *sampler
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -106,6 +107,7 @@ func New(cfg Config) (*Daemon, error) {
 		hostCPUs: runtime.NumCPU(),
 		locks:    map[string]*sync.Mutex{},
 		signIns:  map[string]*signInJob{},
+		sampler:  newSampler(cfg.Home),
 	}
 	if d.notify, err = openNotifier(d); err != nil {
 		return nil, fmt.Errorf("reading the notification settings: %w", err)
@@ -171,6 +173,8 @@ func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	}
 	if a.State == "running" {
 		a.Activity = activities[d.activity(r)]
+		u := d.sampler.agent(r.Name)
+		a.UsedCPUs, a.UsedMemoryMB = u.cpus, u.memoryMB
 	}
 	return a
 }

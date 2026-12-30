@@ -69,6 +69,8 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #screen-note { color: var(--soft); font-size: .9375rem; margin-top: 8px; }
 #screen-note:empty { display: none; }
 #screen-note.error { color: var(--bad); }
+.group > .load { color: var(--soft); font-size: .9375rem; margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.group > .load.warn { color: var(--warn); }
 .group > .add { margin-top: 12px; }
 select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 12px; width: 100%; }
 #add-url, #add-key { margin-top: 8px; }

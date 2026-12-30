@@ -12,6 +12,9 @@ import (
 //
 //	32 revision (8) | then for each agent: name length (1), name, type, state, flags
 //
+// The length in the header ends there. After it, for the agents in the same order,
+// come CPUs in use x 100 (2) and memory in use in MB (4); older versions skip that.
+//
 // It is not signed or encrypted yet, so it is only ever used for display. An
 // encrypted form can be added later as another type.
 var (
@@ -36,6 +39,7 @@ func nameOK(s string) bool { return nameRE.MatchString(s) }
 func encodeStatus(id hostID, rev int64, as []api.Agent) []byte {
 	p := beat{Type: typeStatus, ID: id}.encode()[:32]
 	p = binary.BigEndian.AppendUint64(p, uint64(rev))
+	var used []byte
 	for _, a := range as {
 		if len(p)+len(a.Name)+4 > maxStatus {
 			break // the rest still arrive over HTTPS
@@ -52,9 +56,11 @@ func encodeStatus(id hostID, rev int64, as []api.Agent) []byte {
 		p = append(p, a.Name...)
 		// An unknown value becomes 255, which readers show as "unknown".
 		p = append(p, byte(slices.Index(statusTypes, a.Type)), byte(slices.Index(statusStates, a.State)), flags)
+		used = binary.BigEndian.AppendUint16(used, uint16(clamp(a.UsedCPUs*100, 65535)))
+		used = binary.BigEndian.AppendUint32(used, uint32(clamp(float64(a.UsedMemoryMB), 1<<31)))
 	}
 	binary.BigEndian.PutUint16(p[6:], uint16(len(p)))
-	return p
+	return append(p, used...)
 }
 
 func decodeStatus(p []byte) (id hostID, rev int64, as []api.Agent, ok bool) {
@@ -73,6 +79,7 @@ func decodeStatus(p []byte) (id hostID, rev int64, as []api.Agent, ok bool) {
 		}
 		return "unknown"
 	}
+	used := p[n:]
 	for p = p[40:n]; len(p) > 0; {
 		l := int(p[0])
 		if len(p) < l+4 || !nameOK(string(p[1:1+l])) {
@@ -86,6 +93,12 @@ func decodeStatus(p []byte) (id hostID, rev int64, as []api.Agent, ok bool) {
 		}
 		as = append(as, a)
 		p = rest[3:]
+	}
+	if len(used) >= 6*len(as) {
+		for i := range as {
+			as[i].UsedCPUs = float64(binary.BigEndian.Uint16(used[6*i:])) / 100
+			as[i].UsedMemoryMB = int64(binary.BigEndian.Uint32(used[6*i+2:]))
+		}
 	}
 	return id, rev, as, true
 }

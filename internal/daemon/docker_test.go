@@ -784,3 +784,20 @@ func TestRealClaudeSignIn(t *testing.T) {
 		t.Errorf("it is %s", got)
 	}
 }
+
+// TestUsageOfARealContainer compares with what docker stats says.
+func TestUsageOfARealContainer(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAPIKey)
+	on(t, d)
+	sh(t, "docker", "exec", "-d", c, "sh", "-c", "while :; do :; done") // one core, its limit
+	d.containers(t.Context())
+	time.Sleep(time.Second)
+	d.sampler.sample(time.Now())
+	time.Sleep(3 * time.Second)
+	d.sampler.sample(time.Now())
+	a, err := d.Get(t.Context(), "a")
+	if err != nil || a.UsedCPUs < 0.6 || a.UsedCPUs > 1.3 || a.UsedMemoryMB < 1 || a.UsedMemoryMB > 512 {
+		t.Errorf("%+v %v; docker says %s", a, err, sh(t, "docker", "stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}", c))
+	}
+}

@@ -27,6 +27,7 @@ import (
 const usage = `agentctl manages Claude, Codex and Antigravity agents in containers.
 
   agentctl ls
+  agentctl top                    how busy hosts and agents are
   agentctl add NAME --type claude|codex|agy (--repo PATH_OR_URL | --dir FOLDER)
                     [--account | --api-key] [--memory 12g] [--cpus 6] [--image IMAGE]
                                   signs in and turns it on
@@ -92,6 +93,8 @@ func run(args []string) error {
 		return hosts(c, rest)
 	case "doctor":
 		return doctor(c)
+	case "top":
+		return top(c)
 	case "notify":
 		return notify(c, rest)
 	case "web":
@@ -672,6 +675,64 @@ func hostCmd(c *api.Client, args []string) error {
 		return errors.New("usage: agentctl hosts [link | join CODE | leave | forget NAME | new-key]")
 	}
 	return nil
+}
+
+func top(c *api.Client) error {
+	var hs []api.HostAgents
+	if err := c.Do("GET", "/v1/all", nil, &hs); err != nil {
+		return err
+	}
+	gb := func(mb int64) string { return fmt.Sprintf("%.1f", float64(mb)/1024) }
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "HOST\tCPU\tMEMORY\tDISK\tLOAD\tPROMISED TO AGENTS\tCONDITION")
+	for _, h := range hs {
+		m := h.Metrics
+		if m == nil {
+			s := h.Status
+			if h.Self || s == "online" {
+				s = "no figures yet"
+			}
+			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t%s\n", h.Name, s)
+			continue
+		}
+		var mb int64
+		var cpus float64
+		for _, a := range h.Agents {
+			if a.On {
+				mb, cpus = mb+a.MemoryMB, cpus+a.CPUs
+			}
+		}
+		cond := "OK"
+		if len(m.Conditions) > 0 {
+			cond = strings.Join(m.Conditions, ", ")
+		}
+		fmt.Fprintf(w, "%s\t%.0f%% of %d\t%s of %s GB\t%.0f%%\t%.2f\t%g CPUs, %s GB\t%s\n",
+			h.Name, m.CPUPercent, h.CPUs, gb(m.MemoryUsedMB), gb(m.MemoryMB), m.DiskPercent, m.Load, cpus, gb(mb), cond)
+	}
+	fmt.Fprintln(w)
+	w.Flush()
+	fmt.Fprintln(w, "AGENT\tSTATE\tCPUS\tMEMORY")
+	n := 0
+	for _, h := range hs {
+		for _, a := range h.Agents {
+			if a.State != "running" || h.Metrics == nil {
+				continue
+			}
+			if a.Activity != "" {
+				a.State = a.Activity
+			}
+			if !h.Self {
+				a.Name = h.Name + "/" + a.Name
+			}
+			n++
+			fmt.Fprintf(w, "%s\t%s\t%.2f of %g\t%s of %s GB\n", a.Name, a.State, a.UsedCPUs, a.CPUs, gb(a.UsedMemoryMB), gb(a.MemoryMB))
+		}
+	}
+	if n == 0 {
+		fmt.Println("No agents are running.")
+		return nil
+	}
+	return w.Flush()
 }
 
 func notify(c *api.Client, args []string) error {

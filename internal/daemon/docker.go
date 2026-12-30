@@ -17,10 +17,12 @@ const (
 )
 
 type container struct {
+	ID           string
 	Name         string
 	Image        string // ID
 	RestartCount int
 	State        struct {
+		Pid    int
 		Status string // created, running, restarting, exited, ...
 	}
 	Config struct{ Labels map[string]string }
@@ -75,6 +77,7 @@ func (d *Daemon) containers(ctx context.Context) (map[string]container, error) {
 	}
 	out := map[string]container{}
 	if strings.TrimSpace(ids) == "" {
+		d.sampler.seen(out)
 		return out, nil
 	}
 	js, err := docker(ctx, append([]string{"inspect", "--type", "container"}, strings.Fields(ids)...)...)
@@ -88,5 +91,6 @@ func (d *Daemon) containers(ctx context.Context) (map[string]container, error) {
 	for _, c := range list {
 		out[c.Config.Labels[labelAgent]] = c
 	}
+	d.sampler.seen(out)
 	return out, nil
 }

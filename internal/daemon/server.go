@@ -64,6 +64,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}()
 	go d.watchActivity(ctx)
 	go d.notify.run(ctx)
+	go d.sampler.run(ctx)
 	// A website problem, such as a busy port, must not stop agent management.
 	if err := d.web.start(); err != nil {
 		log.Printf("the website did not start: %v", err)
