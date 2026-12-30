@@ -35,6 +35,9 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl on | off | restart NAME
   agentctl attach NAME            leave it running with Ctrl-b, then d
   agentctl logs NAME
+  agentctl new NAME               start a fresh conversation, keep the old one
+  agentctl sessions NAME          list its conversations
+  agentctl resume NAME ID         go back to one (these three: Claude only)
   agentctl set NAME [--memory 12g] [--cpus 6]
   agentctl remove NAME            keeps its login, conversations and files
   agentctl remove NAME --purge    deletes them too, after asking
@@ -95,6 +98,7 @@ func run(args []string) error {
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
 		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
+		"new": newSession, "sessions": sessions, "resume": resume,
 		"on":      change("PUT", "state", api.StateRequest{State: "on"}, "is on"),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
 		"restart": change("POST", "restart", nil, "restarted"),
@@ -171,6 +175,56 @@ func remove(c *api.Client, name string, args []string) error {
 		return err
 	}
 	fmt.Println(name, "deleted")
+	return nil
+}
+
+func newSession(c *api.Client, name string, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unexpected %q", args[0])
+	}
+	if err := c.Do("PUT", api.AgentPath(name, "session"), api.SessionRequest{}, nil); err != nil {
+		return err
+	}
+	fmt.Printf("%s has a fresh conversation; the old one is in: agentctl sessions %s\n", name, name)
+	return nil
+}
+
+func resume(c *api.Client, name string, args []string) error {
+	if len(args) != 1 || args[0] == "" {
+		return fmt.Errorf("usage: agentctl resume NAME ID, with an ID from: agentctl sessions %s", name)
+	}
+	var s api.Session
+	if err := c.Do("PUT", api.AgentPath(name, "session"), api.SessionRequest{ID: args[0]}, &s); err != nil {
+		return err
+	}
+	fmt.Printf("%s is back in %s  %s\n", name, s.ID[:8], s.Title)
+	return nil
+}
+
+func sessions(c *api.Client, name string, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unexpected %q", args[0])
+	}
+	var ss []api.Session
+	if err := c.Do("GET", api.AgentPath(name, "sessions"), nil, &ss); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "ID\tLAST USED\tTITLE")
+	current := false
+	for _, s := range ss {
+		if s.Title == "" {
+			s.Title = "(no title)"
+		}
+		if s.Current {
+			s.Title, current = s.Title+"  <- current", true
+		}
+		fmt.Fprintf(w, "%.8s\t%s\t%s\n", s.ID, s.Updated.Format("2006-01-02 15:04"), s.Title)
+	}
+	w.Flush()
+	if !current {
+		fmt.Println("The current conversation is new and has no messages yet.")
+	}
 	return nil
 }
 

@@ -219,6 +219,18 @@ func (d *Daemon) Handler() http.Handler {
 		v, err := d.Logs(r.Context(), name(r))
 		reply(w, v, err)
 	})
+	m.HandleFunc("GET /v1/agents/{name}/sessions", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Sessions(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("PUT /v1/agents/{name}/session", func(w http.ResponseWriter, r *http.Request) {
+		var v api.Session
+		q, err := decode[api.SessionRequest](r)
+		if err == nil {
+			v, err = d.Switch(bg(r), name(r), q.ID)
+		}
+		reply(w, v, err)
+	})
 	m.HandleFunc("GET /v1/agents/{name}/purge", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.Doomed(r.Context(), name(r))
 		reply(w, v, err)

@@ -32,7 +32,13 @@ func (c container) up() bool {
 
 // run executes a command and returns its output, or its error text on failure.
 func run(ctx context.Context, name string, args ...string) (string, error) {
+	return runIn(ctx, "", name, args...)
+}
+
+// runIn is run with something to read on standard input.
+func runIn(ctx context.Context, stdin, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -52,9 +58,13 @@ func run(ctx context.Context, name string, args ...string) (string, error) {
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
+	return dockerIn(ctx, "", args...)
+}
+
+func dockerIn(ctx context.Context, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	return run(ctx, "docker", args...)
+	return runIn(ctx, stdin, "docker", args...)
 }
 
 // containers returns this daemon's containers by agent name.

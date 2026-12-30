@@ -318,7 +318,11 @@ func clone(ctx context.Context, repo, dir string) error {
 // configHash changes when a container must be recreated. Limits are left out
 // because Docker can change those on a live container.
 func configHash(r record, imageID string) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{"v1", r.Name, r.Type, r.Auth, r.Dir, imageID}, "\x00")))
+	return digest([]byte(strings.Join([]string{"v2", r.Name, r.Type, r.Auth, r.Dir, imageID, scriptsKey}, "\x00")))
+}
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -390,6 +394,10 @@ func (d *Daemon) start(ctx context.Context, r record) error {
 			"--label", labelConfig + "=" + hash}, d.boxArgs(r)...)
 		args = append(args, "--env", "AGENT_AUTH="+r.Auth, id)
 		if _, err := docker(ctx, args...); err != nil {
+			return err
+		}
+		if _, err := dockerIn(ctx, string(scripts), "cp", "-", d.cname(r.Name)+":/"); err != nil {
+			docker(ctx, "rm", d.cname(r.Name)) // or the next start would use it as it is
 			return err
 		}
 	}

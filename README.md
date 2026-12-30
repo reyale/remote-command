@@ -41,6 +41,17 @@ after listing commits you have not fetched.
 running unattended: start at boot, disk space, old images and crashed agents. It
 also mentions hosts that sleep when idle, since their agents pause meanwhile.
 
+Claude agents can also switch between conversations:
+
+```
+agentctl new blog                          # start fresh, keep the old one
+agentctl sessions blog                     # list them
+agentctl resume blog 1a2b3c4d              # go back to one
+```
+
+Switching interrupts what the agent is doing. Its files are the same in every
+conversation.
+
 | Sign-in | Claude | Codex | agy |
 | --- | --- | --- | --- |
 | Vendor account, with remote control | yes | not built yet | yes |

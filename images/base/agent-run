@@ -17,6 +17,9 @@ claude)
   [[ $AGENT_AUTH == account ]] && args+=(--remote-control "$AGENT_NAME")
   if [[ -n $session ]] && has "$HOME/.claude/projects/*/$session.jsonl"; then
     args+=(--resume "$session")
+  elif [[ -n $session ]]; then
+    # Chosen but not used yet: Claude writes the file with the first message.
+    args+=(--session-id "$session")
   elif has "$HOME/.claude/projects/*/*.jsonl"; then
     args+=(--continue)
   else

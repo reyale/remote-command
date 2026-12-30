@@ -120,6 +120,18 @@ type PurgeRequest struct {
 	Check string `json:"check"`
 }
 
+// Session is one conversation of an agent.
+type Session struct {
+	ID      string    `json:"id"`
+	Title   string    `json:"title"`
+	Updated time.Time `json:"updated"`
+	Current bool      `json:"current"`
+}
+
+type SessionRequest struct {
+	ID string `json:"id"` // the start of a past one's ID, or empty for a new one
+}
+
 // Finding is one result of a health check. Fix is a command or empty.
 type Finding struct {
 	OK   bool   `json:"ok"`

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/reyale/remote-command/images/base"
 	"github.com/reyale/remote-command/internal/api"
 )
 
@@ -382,5 +383,108 @@ func TestPurgeAfterRemove(t *testing.T) {
 	}
 	if err := d.Purge(t.Context(), "a", p.Check); err == nil {
 		t.Error("purged an agent that does not exist")
+	}
+}
+
+func TestConversations(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	list := func() []api.Session {
+		t.Helper()
+		s, err := d.Sessions(t.Context(), "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	first := session(t, c)
+	typeIn(t, c, "title First one")
+	eventually(t, "the title is saved", 5*time.Second, func() bool { return list()[0].Title == "First one" })
+	if s := list(); len(s) != 1 || s[0].ID != first || !s[0].Current {
+		t.Fatalf("%+v", s)
+	}
+
+	second, err := d.Switch(t.Context(), "a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--session-id "+second.ID) || strings.Contains(got, "--continue") || strings.Contains(got, "--resume") {
+		t.Errorf("a new conversation was started with: %s", got)
+	}
+	if session(t, c) != second.ID || second.ID == first {
+		t.Error("the new conversation is not the current one")
+	}
+	// Restarted before its first message, when Claude has not saved it yet.
+	sh(t, "docker", "exec", c, "sh", "-c", "rm ~/.claude/projects/p/"+second.ID+".jsonl")
+	if err := d.Restart(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--session-id "+second.ID) {
+		t.Errorf("an unused new conversation was lost: %s", got)
+	}
+
+	for _, bad := range []string{"zzzz", second.ID[:8] + "x", "../../etc"} {
+		if _, err := d.Switch(t.Context(), "a", bad); err == nil {
+			t.Errorf("resumed %q", bad)
+		}
+	}
+	if got := stateOf(t, d); got != "running" {
+		t.Errorf("a refused switch left it %s", got)
+	}
+	back, err := d.Switch(t.Context(), "a", first[:8])
+	if err != nil || back.ID != first || back.Title != "First one" {
+		t.Fatalf("%+v %v", back, err)
+	}
+	ready(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--resume "+first) {
+		t.Errorf("went back with: %s", got)
+	}
+	if _, err := d.Switch(t.Context(), "a", first); err == nil {
+		t.Error("switched to the conversation it already had")
+	}
+
+	// It works while the agent is off, and leaves it off.
+	if err := d.SetState(t.Context(), "a", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(list()); n != 2 {
+		t.Errorf("%d conversations", n)
+	}
+	if _, err := d.Switch(t.Context(), "a", second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := stateOf(t, d); got != "off" {
+		t.Errorf("switching turned it %s", got)
+	}
+	on(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--resume "+second.ID) {
+		t.Errorf("turned on with: %s", got)
+	}
+}
+
+func TestContainersGetTheDaemonsScripts(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAPIKey)
+	on(t, d)
+	want, _ := base.Files.ReadFile("agent-run")
+	if got := sh(t, "docker", "exec", c, "cat", "/usr/local/bin/agent-run"); got != strings.TrimSpace(string(want)) {
+		t.Error("the script in the container is not the daemon's")
+	}
+	if got := sh(t, "docker", "exec", c, "stat", "-c", "%U %a", "/usr/local/bin/agent-run", "/opt/agentctl/claude-settings.json"); got != "root 755\nroot 644" {
+		t.Errorf("owner and mode: %s", got)
+	}
+}
+
+func TestConversationsAreClaudeOnly(t *testing.T) {
+	t.Parallel()
+	d, _ := live(t, "codex", api.AuthAPIKey)
+	if _, err := d.Sessions(t.Context(), "a"); err == nil {
+		t.Error("listed")
+	}
+	if _, err := d.Switch(t.Context(), "a", ""); err == nil {
+		t.Error("switched")
 	}
 }
