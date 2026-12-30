@@ -22,14 +22,13 @@ sudo loginctl enable-linger $USER          # start it at boot without a login
 ## Use
 
 ```
-agentctl add blog --type claude --repo ~/dev/blog
-agentctl setup blog                        # sign in, once per agent
-agentctl on blog
+agentctl add blog --type claude --repo ~/dev/blog   # signs in and turns it on
 agentctl attach blog                       # leave with Ctrl-b, then d
 agentctl ls
 ```
 
-`add` gives the agent its own clone in `~/agents/blog`. Agents have no push
+`add` gives the agent its own clone in `~/agents/blog`. `agentctl setup blog`
+changes how it signs in later. Agents have no push
 credentials, so fetch their commits from there, review them and push yourself.
 
 | Sign-in | Claude | Codex | agy |

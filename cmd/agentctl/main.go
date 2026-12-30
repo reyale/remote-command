@@ -27,8 +27,10 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
 
   agentctl ls
   agentctl add NAME --type claude|codex|agy (--repo PATH_OR_URL | --dir FOLDER)
-                    [--memory 12g] [--cpus 6] [--image IMAGE]
+                    [--account | --api-key] [--memory 12g] [--cpus 6] [--image IMAGE]
+                                  signs in and turns it on
   agentctl setup NAME [--account | --api-key]
+                                  sign in again, or change how
   agentctl on | off | restart NAME
   agentctl attach NAME            leave it running with Ctrl-b, then d
   agentctl logs NAME
@@ -163,7 +165,11 @@ func add(c *api.Client, name string, args []string) error {
 	mem := f.String("memory", "", "memory limit (default: half the host)")
 	cpus := f.Float64("cpus", 0, "CPU limit (default: half the host)")
 	image := f.String("image", "", "container image (default: the standard image)")
+	how := signInFlags(f)
 	if err := parse(f, args); err != nil {
+		return err
+	}
+	if err := how.check(); err != nil {
 		return err
 	}
 	q := api.AddRequest{Name: name, Type: *typ, Repo: *repo, Dir: *dir, CPUs: *cpus, Image: *image}
@@ -190,10 +196,12 @@ func add(c *api.Client, name string, args []string) error {
 		return err
 	}
 	fmt.Printf("Added %s, working in %s\n", name, a.Dir)
-	if a.Auth == "" {
-		fmt.Printf("Next: agentctl setup %s\n", name)
+	if a.Auth == "" { // an agent that was removed and added back is still signed in
+		if err := signIn(c, a, how); err != nil {
+			return fmt.Errorf("%w\n%s was added but is not signed in; to finish, run: agentctl setup %s, then agentctl on %s", err, name, name, name)
+		}
 	}
-	return nil
+	return change("PUT", "state", api.StateRequest{State: "on"}, "is on; open it with: agentctl attach "+name)(c, name, nil)
 }
 
 func isTerminal(f *os.File) bool {
@@ -207,25 +215,51 @@ func ask(in *bufio.Reader, q string) (string, error) {
 	return strings.ToLower(strings.TrimSpace(s)), err
 }
 
+// signInHow is the owner's choice of sign-in, as given by flags.
+type signInHow struct{ account, key, trust *bool }
+
+func signInFlags(f *flag.FlagSet) signInHow {
+	return signInHow{
+		f.Bool("account", false, "sign in with a vendor account (allows remote control)"),
+		f.Bool("api-key", false, "use an API key (no remote control)"),
+		f.Bool("trust", false, "trust the agent's folder without asking"),
+	}
+}
+
+func (h signInHow) check() error {
+	if *h.account && *h.key {
+		return errors.New("choose either --account or --api-key")
+	}
+	if !interactive() && (!*h.trust || *h.account == *h.key) {
+		return errors.New("without a terminal, signing in needs --trust and either --account or --api-key")
+	}
+	return nil
+}
+
+func interactive() bool { return isTerminal(os.Stdin) && isTerminal(os.Stdout) }
+
 func setup(c *api.Client, name string, args []string) error {
 	f := flag.NewFlagSet("setup", flag.ContinueOnError)
-	account := f.Bool("account", false, "sign in with a vendor account (allows remote control)")
-	key := f.Bool("api-key", false, "use an API key (no remote control)")
-	trust := f.Bool("trust", false, "trust the agent's folder without asking")
+	how := signInFlags(f)
 	if err := parse(f, args); err != nil {
 		return err
 	}
-	if *account && *key {
-		return errors.New("choose either --account or --api-key")
+	if err := how.check(); err != nil {
+		return err
 	}
 	var a api.Agent
 	if err := c.Do("GET", api.AgentPath(name, ""), nil, &a); err != nil {
 		return err
 	}
-	tty := isTerminal(os.Stdin) && isTerminal(os.Stdout)
-	if !tty && (!*trust || *account == *key) {
-		return errors.New("without a terminal, setup needs --trust and either --account or --api-key")
+	if err := signIn(c, a, how); err != nil {
+		return err
 	}
+	fmt.Printf("%s is signed in. Next: agentctl on %s\n", name, name)
+	return nil
+}
+
+func signIn(c *api.Client, a api.Agent, how signInHow) error {
+	name, account, key, trust := a.Name, how.account, how.key, how.trust
 	in := bufio.NewReader(os.Stdin)
 	if !*account && !*key {
 		s, err := ask(in, "Sign in with:\n  1) a vendor account, which allows remote control from your phone\n  2) an API key, terminal only\nChoose 1 or 2: ")
@@ -260,19 +294,15 @@ func setup(c *api.Client, name string, args []string) error {
 		}
 	}
 	argv := cmd.Argv
-	if tty {
+	if interactive() {
 		argv = append([]string{"docker", "run", "-t"}, argv[2:]...)
 	}
 	p := exec.Command(argv[0], argv[1:]...)
 	p.Stdin, p.Stdout, p.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := p.Run(); err != nil {
-		return fmt.Errorf("setup did not finish: %v", err)
+		return fmt.Errorf("sign-in did not finish: %v", err)
 	}
-	if err := c.Do("PUT", api.AgentPath(name, "auth"), api.AuthRequest{Auth: auth}, nil); err != nil {
-		return err
-	}
-	fmt.Printf("%s is ready. Next: agentctl on %s\n", name, name)
-	return nil
+	return c.Do("PUT", api.AgentPath(name, "auth"), api.AuthRequest{Auth: auth}, nil)
 }
 
 func attach(c *api.Client, name string, args []string) error {
