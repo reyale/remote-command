@@ -768,7 +768,11 @@ func (l *links) heardStatus(id string, rev int64, as []api.Agent) {
 	}
 	var out []api.Agent
 	for _, a := range as {
-		if o, ok := old[a.Name]; ok {
+		o, ok := old[a.Name]
+		if !ok || (o.Auth == "" && a.State != "needs setup") {
+			l.poke() // added or signed in just now, so get the details
+		}
+		if ok {
 			o.State, o.On, o.RemoteControl = a.State, a.On, a.RemoteControl
 			a = o
 		}

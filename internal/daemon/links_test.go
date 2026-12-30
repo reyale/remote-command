@@ -339,6 +339,17 @@ func TestBroadcastStatusIsOnlyForDisplay(t *testing.T) {
 	if c.rev != 100 {
 		t.Error("a broadcast must not hold back the next real check")
 	}
+	for len(a.links.wake) > 0 {
+		<-a.links.wake
+	}
+	c.agents[0].Auth = "apikey"
+	if say(102, "off"); len(a.links.wake) != 0 {
+		t.Error("an ordinary change needs no extra check")
+	}
+	a.links.heardStatus(id, 103, []api.Agent{{Name: "blog", State: "off"}, {Name: "new", State: "running"}})
+	if len(a.links.wake) != 1 {
+		t.Error("a new agent's details were not asked for")
+	}
 	a.links.heardStatus("someone else", 500, []api.Agent{{Name: "blog"}})
 	if len(a.links.contacts) != 1 {
 		t.Error("a host that is not linked was listed")

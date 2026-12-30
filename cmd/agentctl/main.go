@@ -604,13 +604,24 @@ func imageUpdate() error {
 	if err != nil {
 		return err
 	}
-	p := exec.Command("docker", "build", "-t", daemon.DefaultImage,
+	args := []string{"build", "-t", daemon.DefaultImage,
 		"--build-arg", fmt.Sprintf("UID=%d", os.Getuid()),
 		"--build-arg", fmt.Sprintf("GID=%d", os.Getgid()),
-		"--build-arg", fmt.Sprintf("CLI_REFRESH=%d", time.Now().Unix()), dir)
-	p.Stdout, p.Stderr = os.Stdout, os.Stderr
-	if err := p.Run(); err != nil {
-		return fmt.Errorf("the image did not build, so agents keep the current one: %v", err)
+		"--build-arg", fmt.Sprintf("CLI_REFRESH=%d", time.Now().Unix()), dir}
+	// Downloads sometimes fail. With the same arguments, another try continues
+	// from the steps that worked.
+	for try := 1; ; try++ {
+		p := exec.Command("docker", args...)
+		p.Stdout, p.Stderr = os.Stdout, os.Stderr
+		err := p.Run()
+		if err == nil {
+			break
+		}
+		if try == 3 {
+			return fmt.Errorf("the image did not build, so agents keep the current one: %v", err)
+		}
+		fmt.Println("That did not work; trying again in 5 seconds.")
+		time.Sleep(5 * time.Second)
 	}
 	fmt.Println("Image updated. Agents use it after their next restart.")
 	return nil

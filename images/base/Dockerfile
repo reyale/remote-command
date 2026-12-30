@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && sed -i 's/# en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
 ENV LANG=en_US.UTF-8
 
-# Each CLI is its own stage, so they build in parallel.
+# Each CLI is its own stage, so BuildKit builds them in parallel.
 # Changing CLI_REFRESH re-downloads them; "agentctl image update" does that.
 FROM tools AS claude
 ARG CLI_REFRESH=0
@@ -36,7 +36,9 @@ COPY --from=codex /opt/cli/codex /opt/cli/codex
 COPY --from=agy /opt/cli/agy /opt/cli/agy
 RUN for c in claude codex agy; do ln -s /opt/cli/$c/.local/bin/$c /usr/local/bin/$c; done
 COPY claude-settings.json tmux.conf /opt/agentctl/
-COPY --chmod=755 agent-start agent-run agent-setup agent-session-hook /usr/local/bin/
+COPY agent-start agent-run agent-setup agent-session-hook /usr/local/bin/
+# Not COPY --chmod, which Docker without the buildx plugin does not know.
+RUN cd /usr/local/bin && chmod 755 agent-start agent-run agent-setup agent-session-hook
 ENV DISABLE_AUTOUPDATER=1 TERM=xterm-256color
 USER agent
 ENTRYPOINT ["tini", "--"]
