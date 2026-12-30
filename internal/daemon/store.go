@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -16,6 +19,8 @@ type record struct {
 	Type     string  `json:"type"`
 	Auth     string  `json:"auth,omitempty"`
 	Dir      string  `json:"dir"`
+	Shared   bool    `json:"shared,omitempty"` // the owner's folder, not a clone
+	Source   string  `json:"source,omitempty"` // what Dir was cloned from
 	Image    string  `json:"image"`
 	MemoryMB int64   `json:"memory_mb"`
 	CPUs     float64 `json:"cpus"`
@@ -52,26 +57,30 @@ func (s *store) get(name string) (record, bool) {
 }
 
 func (s *store) all() []record {
+	return slices.DeleteFunc(s.everything(), func(r record) bool { return r.Removed })
+}
+
+// everything includes removed agents. It is sorted by name.
+func (s *store) everything() []record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]record, 0, len(s.agents))
-	for _, r := range s.agents {
-		if !r.Removed {
-			out = append(out, r)
-		}
-	}
-	return out
+	return slices.SortedFunc(maps.Values(s.agents), func(a, b record) int { return strings.Compare(a.Name, b.Name) })
 }
 
 // put saves r. Memory only changes once the disk has.
 func (s *store) put(r record) error {
+	return s.change(func(m map[string]record) { m[r.Name] = r })
+}
+
+func (s *store) drop(name string) error {
+	return s.change(func(m map[string]record) { delete(m, name) })
+}
+
+func (s *store) change(f func(map[string]record)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := make(map[string]record, len(s.agents)+1)
-	for k, v := range s.agents {
-		next[k] = v
-	}
-	next[r.Name] = r
+	next := maps.Clone(s.agents)
+	f(next)
 	b, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		return err

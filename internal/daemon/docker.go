@@ -18,6 +18,7 @@ const (
 
 type container struct {
 	Name         string
+	Image        string // ID
 	RestartCount int
 	State        struct {
 		Status string // created, running, restarting, exited, ...

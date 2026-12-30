@@ -106,6 +106,7 @@ func TestWebHidesOwnerOnlyCalls(t *testing.T) {
 		{"PUT", "/v1/agents/a/auth"}, {"GET", "/v1/agents/a/attach"}, {"PUT", "/v1/web/password"}, {"DELETE", "/v1/web"},
 		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/hosts/magus"},
 		{"DELETE", "/v1/hosts/magus/agents/a"}, {"POST", "/v1/peer/check"},
+		{"GET", "/v1/agents/a/purge"}, {"POST", "/v1/agents/a/purge"}, {"POST", "/v1/hosts/magus/agents/a/purge"}, {"GET", "/v1/doctor"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 404 && code != 405 {
 			t.Errorf("%s %s is reachable from the website: %d", x[0], x[1], code)

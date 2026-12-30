@@ -219,6 +219,20 @@ func (d *Daemon) Handler() http.Handler {
 		v, err := d.Logs(r.Context(), name(r))
 		reply(w, v, err)
 	})
+	m.HandleFunc("GET /v1/agents/{name}/purge", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Doomed(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/purge", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.PurgeRequest](r)
+		if err == nil {
+			err = d.Purge(bg(r), name(r), q.Check)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/doctor", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.Doctor(r.Context()), nil)
+	})
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, badf("no such API call: %s %s", r.Method, fmt.Sprintf("%.100s", r.URL.Path)))
 	})

@@ -30,6 +30,16 @@ agentctl ls
 `add` gives the agent its own clone in `~/agents/blog`. `agentctl setup blog`
 changes how it signs in later. Agents have no push
 credentials, so fetch their commits from there, review them and push yourself.
+Run git in your own copy, not in the agent's: an agent can change its clone's git
+settings, and those can make git run programs as you.
+
+`agentctl remove blog` keeps the agent's login, conversations and clone, and
+adding it again picks them up. `agentctl remove blog --purge` deletes them too,
+after listing commits you have not fetched.
+
+`agentctl doctor` checks every linked host for things that stop agents from
+running unattended: sleep settings, start at boot, disk space, old images and
+crashed agents.
 
 | Sign-in | Claude | Codex | agy |
 | --- | --- | --- | --- |

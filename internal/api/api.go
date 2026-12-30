@@ -105,6 +105,28 @@ type JoinRequest struct {
 	Code string `json:"code"`
 }
 
+// Doomed is what purging an agent deletes besides its login and conversations.
+type Doomed struct {
+	Dir         string   `json:"dir"`
+	DeletesDir  bool     `json:"deletes_dir"` // false for a shared folder
+	Changes     int      `json:"changes"`     // files with uncommitted changes
+	CommitCount int      `json:"commit_count"`
+	Commits     []string `json:"commits,omitempty"`   // the first few that exist nowhere else
+	Unchecked   string   `json:"unchecked,omitempty"` // why the folder could not be checked
+	Check       string   `json:"check"`
+}
+
+type PurgeRequest struct {
+	Check string `json:"check"`
+}
+
+// Finding is one result of a health check. Fix is a command or empty.
+type Finding struct {
+	OK   bool   `json:"ok"`
+	Text string `json:"text"`
+	Fix  string `json:"fix,omitempty"`
+}
+
 type HostInfo struct {
 	Name     string `json:"name"`
 	MemoryMB int64  `json:"memory_mb"`

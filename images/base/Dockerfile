@@ -2,6 +2,8 @@
 # CLIs live in /opt/cli, not in the agent's home, because the home is a volume
 # that outlives the image and would otherwise hide CLI updates.
 FROM debian:bookworm-slim AS tools
+# Lets "agentctl image update" find and delete the images it replaces.
+LABEL agentctl.image=base
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux less procps ripgrep jq xz-utils \
       openssh-client python3 bubblewrap tini locales \

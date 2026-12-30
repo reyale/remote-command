@@ -7,6 +7,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/http/httptest"
 	"os"
@@ -53,7 +54,7 @@ func eventually(t *testing.T, what string, limit time.Duration, f func() bool) {
 func live(t *testing.T, typ, auth string) (*Daemon, string) {
 	t.Helper()
 	d := newDaemon(t)
-	id := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()%1e9)
+	id := strings.ToLower(rand.Text()[:12])
 	d.cfg.Prefix, d.cfg.Owner = "agentctl-test-"+id+"-", "test-"+id
 	src := filepath.Join(t.TempDir(), "src")
 	sh(t, "git", "init", "-q", src)
@@ -293,5 +294,93 @@ func TestRemoveKeepsData(t *testing.T) {
 	on(t, d)
 	if got := lastCall(t, c); !strings.Contains(got, "--resume "+id) {
 		t.Errorf("added back without its conversation: %s", got)
+	}
+}
+
+func gone(t *testing.T, args ...string) bool {
+	t.Helper()
+	return exec.Command("docker", args...).Run() != nil
+}
+
+func TestPurge(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	r, _ := d.store.get("a")
+	git := func(args ...string) {
+		sh(t, "docker", append([]string{"exec", c, "git", "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
+	}
+	look := func() api.Doomed {
+		t.Helper()
+		p, err := d.Doomed(t.Context(), "a")
+		if err != nil || p.Unchecked != "" || !p.DeletesDir {
+			t.Fatalf("%+v %v", p, err)
+		}
+		return p
+	}
+	if p := look(); p.Changes != 0 || p.CommitCount != 0 {
+		t.Errorf("a fresh clone has nothing to lose: %+v", p)
+	}
+
+	git("commit", "-q", "--allow-empty", "-m", "work\x1b[2J one")
+	git("checkout", "-q", "-b", "side")
+	git("commit", "-q", "--allow-empty", "-m", "two")
+	sh(t, "docker", "exec", c, "sh", "-c", "echo x > new-file; mkdir -p cache/deep; echo y > cache/deep/f; chmod -R a-w cache")
+	// An agent can make git run programs. They must not run on the host.
+	trap := filepath.Join(r.Dir, "trapped")
+	sh(t, "docker", "exec", c, "git", "config", "core.fsmonitor", "touch "+trap+" && false")
+	first := look()
+	if first.CommitCount != 2 || first.Changes != 2 || !strings.Contains(strings.Join(first.Commits, "\n"), "work[2J one") {
+		t.Errorf("%+v", first)
+	}
+	if _, err := os.Stat(trap); err == nil {
+		t.Error("the agent's git settings could write outside the container")
+	}
+
+	// The owner fetches one branch, which leaves one commit.
+	branch := sh(t, "git", "-C", r.Source, "rev-parse", "--abbrev-ref", "HEAD")
+	sh(t, "git", "-C", r.Source, "fetch", "-q", r.Dir, branch+":refs/heads/fetched")
+	if p := look(); p.CommitCount != 1 {
+		t.Errorf("after fetching one of two: %+v", p)
+	}
+	if err := d.Purge(t.Context(), "a", first.Check); err == nil || !isDir(r.Dir) || gone(t, "volume", "inspect", d.volume("a")) {
+		t.Fatalf("deleted although things had changed: %v", err)
+	}
+	if got := stateOf(t, d); got != "off" {
+		t.Errorf("after a refused purge: %s", got)
+	}
+
+	if err := d.Purge(t.Context(), "a", look().Check); err != nil {
+		t.Fatal(err)
+	}
+	if isDir(r.Dir) || !gone(t, "volume", "inspect", d.volume("a")) || !gone(t, "inspect", c) {
+		t.Error("something was left behind")
+	}
+	if !isDir(r.Source) {
+		t.Fatal("the owner's repository was deleted")
+	}
+	if _, ok := d.store.get("a"); ok {
+		t.Error("the agent is still known")
+	}
+}
+
+func TestPurgeAfterRemove(t *testing.T) {
+	t.Parallel()
+	d, _ := live(t, "claude", api.AuthAccount)
+	r, _ := d.store.get("a")
+	if err := d.Remove(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := d.Doomed(t.Context(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Someone already deleted part of it by hand.
+	sh(t, "docker", "volume", "rm", d.volume("a"))
+	if err := d.Purge(t.Context(), "a", p.Check); err != nil || isDir(r.Dir) {
+		t.Errorf("purge: %v", err)
+	}
+	if err := d.Purge(t.Context(), "a", p.Check); err == nil {
+		t.Error("purged an agent that does not exist")
 	}
 }

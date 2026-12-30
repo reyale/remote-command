@@ -235,11 +235,11 @@ func (d *Daemon) Add(ctx context.Context, q api.AddRequest) error {
 		if err := d.checkShared(q.Dir); err != nil {
 			return err
 		}
-		r.Dir = filepath.Clean(q.Dir)
+		r.Dir, r.Shared = filepath.Clean(q.Dir), true
 	case known && isDir(old.Dir):
-		r.Dir = old.Dir // added back: keep working where it left off
+		r.Dir, r.Shared, r.Source = old.Dir, old.Shared, old.Source // added back: keep working where it left off
 	case q.Repo != "":
-		r.Dir = filepath.Join(d.cfg.CloneDir, q.Name)
+		r.Dir, r.Source = filepath.Join(d.cfg.CloneDir, q.Name), q.Repo
 		if err := clone(ctx, q.Repo, r.Dir); err != nil {
 			return err
 		}

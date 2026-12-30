@@ -37,6 +37,8 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl logs NAME
   agentctl set NAME [--memory 12g] [--cpus 6]
   agentctl remove NAME            keeps its login, conversations and files
+  agentctl remove NAME --purge    deletes them too, after asking
+  agentctl doctor                 look for problems on all linked hosts
   agentctl image update           build the standard image with current CLIs
   agentctl web                    show the website's addresses
   agentctl web password           set its password, which turns it on
@@ -81,6 +83,8 @@ func run(args []string) error {
 		return daemonCmd(home, rest)
 	case "hosts":
 		return hosts(c, rest)
+	case "doctor":
+		return doctor(c)
 	case "web":
 		return web(c, rest)
 	case "image":
@@ -90,11 +94,10 @@ func run(args []string) error {
 		return imageUpdate()
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
-		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set,
+		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
 		"on":      change("PUT", "state", api.StateRequest{State: "on"}, "is on"),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
 		"restart": change("POST", "restart", nil, "restarted"),
-		"remove":  change("DELETE", "", nil, "removed; its login, conversations and files are kept"),
 	}
 	f, ok := verbs[cmd]
 	if !ok {
@@ -116,6 +119,98 @@ func run(args []string) error {
 		}
 	}
 	return f(c, name, rest[1:])
+}
+
+func remove(c *api.Client, name string, args []string) error {
+	f := flag.NewFlagSet("remove", flag.ContinueOnError)
+	purge := f.Bool("purge", false, "also delete its login, conversations and clone")
+	yes := f.Bool("yes", false, "with --purge: do not ask")
+	if err := parse(f, args); err != nil {
+		return err
+	}
+	if !*purge {
+		return change("DELETE", "", nil, "removed; its login, conversations and files are kept")(c, name, nil)
+	}
+	var p api.Doomed
+	if err := c.Do("GET", api.AgentPath(name, "purge"), nil, &p); err != nil {
+		return err
+	}
+	fmt.Printf("This deletes %s for good, with its login and conversations.\n", name)
+	if !p.DeletesDir {
+		fmt.Println("Its folder is not deleted:", p.Dir)
+	} else {
+		fmt.Println("It also deletes its folder:", p.Dir)
+		if p.Unchecked != "" {
+			fmt.Println("  Could not check it for unsaved work:", p.Unchecked)
+		} else if p.Changes == 0 && p.CommitCount == 0 {
+			fmt.Println("  Everything in it is committed and exists elsewhere.")
+		}
+		if p.Changes > 0 {
+			fmt.Printf("  Files with changes that are not committed: %d\n", p.Changes)
+		}
+		if p.CommitCount > 0 {
+			fmt.Printf("  Commits that you have not fetched: %d\n", p.CommitCount)
+			for _, s := range p.Commits {
+				fmt.Println("   ", s)
+			}
+			if n := p.CommitCount - len(p.Commits); n > 0 {
+				fmt.Printf("    and %d more\n", n)
+			}
+		}
+	}
+	if !*yes {
+		if !interactive() {
+			return errors.New("nothing was deleted; without a terminal, --purge needs --yes")
+		}
+		s, err := ask(bufio.NewReader(os.Stdin), "Type the agent's name to delete it: ")
+		if _, short, ok := strings.Cut(name, "/"); err != nil || (s != name && !(ok && s == short)) {
+			return errors.New("nothing was deleted")
+		}
+	}
+	if err := c.Do("POST", api.AgentPath(name, "purge"), api.PurgeRequest{Check: p.Check}, nil); err != nil {
+		return err
+	}
+	fmt.Println(name, "deleted")
+	return nil
+}
+
+func doctor(c *api.Client) error {
+	var hs []api.Host
+	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+		return err
+	}
+	problems := 0
+	for _, h := range hs {
+		if !h.Self && !h.Linked {
+			continue
+		}
+		fmt.Println(h.Name)
+		var fs []api.Finding
+		if !h.Self && h.Status != "online" {
+			fs = []api.Finding{{Text: "This host is " + h.Status}}
+		} else if err := c.Do("GET", "/v1/hosts/"+url.PathEscape(h.ID)+"/doctor", nil, &fs); err != nil {
+			fs = []api.Finding{{Text: "Could not check: " + err.Error()}}
+		}
+		for _, f := range fs {
+			mark := "ok"
+			if !f.OK {
+				mark = "!!"
+				problems++
+			}
+			fmt.Printf("  %s  %s\n", mark, f.Text)
+			if f.Fix != "" {
+				fmt.Printf("      %s\n", f.Fix)
+			}
+		}
+	}
+	switch problems {
+	case 0:
+		fmt.Println("No problems found.")
+		return nil
+	case 1:
+		return errors.New("1 thing needs attention")
+	}
+	return fmt.Errorf("%d things need attention", problems)
 }
 
 func isSelf(c *api.Client, host string) (bool, error) {
@@ -585,6 +680,22 @@ func newPassword() (string, error) {
 	return a, nil
 }
 
+// deleteOldImages deletes agentctl's own images that a newer one replaced.
+// Docker refuses to delete those that a container still uses.
+func deleteOldImages() int {
+	out, err := exec.Command("docker", "images", "-q", "--no-trunc", "--filter", "dangling=true", "--filter", "label=agentctl.image=base").Output()
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, id := range strings.Fields(string(out)) {
+		if exec.Command("docker", "rmi", id).Run() == nil {
+			n++
+		}
+	}
+	return n
+}
+
 func imageUpdate() error {
 	dir, err := os.MkdirTemp("", "agentctl-image-")
 	if err != nil {
@@ -624,6 +735,9 @@ func imageUpdate() error {
 		time.Sleep(5 * time.Second)
 	}
 	fmt.Println("Image updated. Agents use it after their next restart.")
+	if n := deleteOldImages(); n > 0 {
+		fmt.Printf("Old images deleted: %d. Ones that agents still use are kept until a later update.\n", n)
+	}
 	return nil
 }
 

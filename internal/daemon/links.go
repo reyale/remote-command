@@ -950,6 +950,17 @@ func (d *Daemon) clusterHandler() http.Handler {
 	m.HandleFunc("GET /v1/all", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.All(r.Context()), nil)
 	})
+	m.HandleFunc("GET /v1/hosts/{host}/doctor", func(w http.ResponseWriter, r *http.Request) {
+		h, self, err := d.links.find(r.PathValue("host"))
+		switch {
+		case err != nil:
+			reply(w, nil, err)
+		case self:
+			reply(w, d.Doctor(r.Context()), nil)
+		default:
+			d.links.forward(w, r, h, "/v1/doctor")
+		}
+	})
 	for _, x := range peerCalls {
 		method, sub := x[0], x[1]
 		m.HandleFunc(method+" /v1/hosts/{host}/agents/{name}"+sub, func(w http.ResponseWriter, r *http.Request) {
@@ -979,6 +990,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 // terminal are left out: a host never runs a command line from another one.
 var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
+	{"GET", "/purge"}, {"POST", "/purge"},
 }
 
 // peerHandler serves linked hosts.
@@ -1016,6 +1028,7 @@ func (l *links) peerHandler() http.Handler {
 		}
 		reply(w, out, nil)
 	})
+	m.Handle("GET /v1/doctor", own)
 	m.HandleFunc("POST /v1/peer/leave", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, l.drop(peerID(r)))
 	})
