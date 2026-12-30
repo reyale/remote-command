@@ -38,8 +38,8 @@ adding it again picks them up. `agentctl remove blog --purge` deletes them too,
 after listing commits you have not fetched.
 
 `agentctl doctor` checks every linked host for things that stop agents from
-running unattended: sleep settings, start at boot, disk space, old images and
-crashed agents.
+running unattended: start at boot, disk space, old images and crashed agents. It
+also mentions hosts that sleep when idle, since their agents pause meanwhile.
 
 | Sign-in | Claude | Codex | agy |
 | --- | --- | --- | --- |

@@ -48,7 +48,7 @@ func (d *Daemon) Doctor(ctx context.Context) []api.Finding {
 		good("The daemon starts at boot")
 	}
 	if s := d.sleeps(ask); s != "" {
-		bad("gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type 'nothing'", "%s, which stops all agents", s)
+		good("%s; its agents pause until it wakes", s) // often wanted, as on a laptop
 	}
 
 	var st syscall.Statfs_t

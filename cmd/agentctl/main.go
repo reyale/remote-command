@@ -187,7 +187,8 @@ func doctor(c *api.Client) error {
 		fmt.Println(h.Name)
 		var fs []api.Finding
 		if !h.Self && h.Status != "online" {
-			fs = []api.Finding{{Text: "This host is " + h.Status}}
+			// It may just be asleep, so this is not counted as a problem.
+			fmt.Printf("  --  This host is %s, so it was not checked\n", h.Status)
 		} else if err := c.Do("GET", "/v1/hosts/"+url.PathEscape(h.ID)+"/doctor", nil, &fs); err != nil {
 			fs = []api.Finding{{Text: "Could not check: " + err.Error()}}
 		}
