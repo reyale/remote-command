@@ -315,6 +315,7 @@ $("talks-close").onclick = () => $("talks").close();
 $("talks").onclose = () => (talksFor = "");
 
 let screenTimer = 0;
+let screenInput = async () => false;
 async function openScreen(a) {
   const name = title(a);
   const box = $("screen-text");
@@ -322,6 +323,13 @@ async function openScreen(a) {
   box.textContent = "Loading…";
   $("screen").showModal();
   let first = true;
+  const say = (text, bad) => {
+    $("screen-note").textContent = text;
+    $("screen-note").classList.toggle("error", !!bad);
+  };
+  say("");
+  $("screen-message").value = "";
+  $("screen-input").hidden = !a.live || a.state !== "running";
   const load = async () => {
     let text;
     try {
@@ -342,7 +350,43 @@ async function openScreen(a) {
   };
   clearTimeout(screenTimer);
   load();
+  screenInput = async (body) => {
+    const parts = [...$("screen-input").querySelectorAll("button")];
+    parts.forEach((b) => (b.disabled = true));
+    say("");
+    let ok = false;
+    try {
+      const r = await call("POST", agentPath(a, "input"), body);
+      ok = true;
+      if (body.text && !r.entered) say("Typed, but not sent, in case it is asking something. Check the screen, then tap Enter.");
+    } catch (e) {
+      if (e instanceof SignedOut) {
+        $("screen").close();
+        showLogin();
+      } else {
+        // It may have arrived, so do not send it twice.
+        say(e instanceof TypeError ? "The connection dropped. Check the screen before trying again." : e.message, true);
+      }
+    }
+    parts.forEach((b) => (b.disabled = false));
+    if ($("screen").open) {
+      const box = $("screen-text");
+      box.scrollTop = box.scrollHeight;
+      clearTimeout(screenTimer);
+      screenTimer = setTimeout(load, 300);
+    }
+    return ok;
+  };
 }
+$("screen-input").onclick = (e) => {
+  const key = e.target.closest("[data-key]");
+  if (key) screenInput({ key: key.dataset.key });
+};
+$("screen-form").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("screen-message").value;
+  if (text.trim() && (await screenInput({ text })) && $("screen-message").value === text) $("screen-message").value = "";
+};
 $("screen").onclose = () => clearTimeout(screenTimer);
 $("screen-close").onclick = () => $("screen").close();
 

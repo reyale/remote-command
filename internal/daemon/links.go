@@ -998,7 +998,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 // terminal are left out: a host never runs a command line from another one.
 var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
-	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"},
+	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"},
 }
 
 // peerHandler serves linked hosts.

@@ -65,6 +65,14 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 #limits .hint { margin-top: 12px; }
 #screen { width: min(1100px, calc(100vw - 24px)); max-width: none; padding: 16px; }
+#screen[open] { display: flex; flex-direction: column; height: calc(100dvh - 24px); max-height: none; }
+#screen-note { color: var(--soft); font-size: .9375rem; margin-top: 8px; }
+#screen-note:empty { display: none; }
+#screen-note.error { color: var(--bad); }
+.keys { display: flex; gap: 6px; margin-top: 10px; }
+.keys button { flex: 1 1 auto; padding: 0 6px; min-width: 0; }
+#screen-form { display: flex; gap: 8px; margin-top: 8px; align-items: flex-end; }
+textarea { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; flex: 1; min-width: 0; min-height: 44px; max-height: 30dvh; resize: none; field-sizing: content; }
 #talks-new { width: 100%; margin-top: 14px; }
 #talks-note { color: var(--soft); margin-top: 12px; font-size: .9375rem; }
 #talks-note.error { color: var(--bad); }
@@ -75,4 +83,4 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #talks-list em { font-style: normal; font-weight: 500; color: var(--good); flex: none; padding: 0 16px; }
 #talks-list button { flex: none; }
 .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-#screen pre { margin: 12px 0 0; background: #0f1513; color: #dbe5e1; border-radius: 8px; padding: 12px; height: 68dvh; overflow: auto; font-size: 12px; line-height: 1.35; }
+#screen pre { margin: 12px 0 0; background: #0f1513; color: #dbe5e1; border-radius: 8px; padding: 12px; flex: 1; min-height: 80px; overflow: auto; font-size: 12px; line-height: 1.35; }

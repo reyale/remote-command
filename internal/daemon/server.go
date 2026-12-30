@@ -230,6 +230,14 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		reply(w, nil, err)
 	})
+	m.HandleFunc("POST /v1/agents/{name}/input", func(w http.ResponseWriter, r *http.Request) {
+		var v api.InputReply
+		q, err := decode[api.InputRequest](r)
+		if err == nil {
+			v, err = d.Input(bg(r), name(r), q)
+		}
+		reply(w, v, err)
+	})
 	m.HandleFunc("GET /v1/agents/{name}/logs", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.Logs(r.Context(), name(r))
 		reply(w, v, err)

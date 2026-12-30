@@ -96,6 +96,18 @@
 <dialog id="screen" aria-labelledby="screen-title">
   <div class="bar"><h2 id="screen-title"></h2><button id="screen-close">Close</button></div>
   <pre id="screen-text" tabindex="0"></pre>
+  <p id="screen-note" role="status"></p>
+  <div id="screen-input">
+    <div class="keys">
+      <button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button>
+      <button data-key="up" aria-label="Up">↑</button><button data-key="down" aria-label="Down">↓</button>
+      <button data-key="enter">Enter</button><button data-key="escape">Esc</button>
+    </div>
+    <form id="screen-form">
+      <textarea id="screen-message" rows="1" maxlength="5000" placeholder="Message" aria-label="Message"></textarea>
+      <button class="primary">Send</button>
+    </form>
+  </div>
 </dialog>
 </body>
 </html>

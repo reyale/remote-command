@@ -405,6 +405,7 @@ var webCalls = []string{
 	"POST /v1/agents/{name}/restart",
 	"PUT /v1/agents/{name}/limits",
 	"GET /v1/agents/{name}/logs",
+	"POST /v1/agents/{name}/input",
 	"GET /v1/agents/{name}/sessions",
 	"PUT /v1/agents/{name}/session",
 	"GET /v1/all",
@@ -414,6 +415,7 @@ var webCalls = []string{
 	"POST /v1/hosts/{host}/agents/{name}/restart",
 	"PUT /v1/hosts/{host}/agents/{name}/limits",
 	"GET /v1/hosts/{host}/agents/{name}/logs",
+	"POST /v1/hosts/{host}/agents/{name}/input",
 }
 
 func (w *website) handler() http.Handler {

@@ -552,23 +552,36 @@ func TestRealClaudeActivity(t *testing.T) {
 	}
 	say := func(s string) {
 		t.Helper()
-		typeIn(t, c, s)
-		time.Sleep(300 * time.Millisecond) // long pasted text needs its own Enter
-		sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", "Enter")
+		if got, err := d.Input(t.Context(), "a", api.InputRequest{Text: s}); err != nil || !got.Entered {
+			t.Fatalf("%q: %+v %v", s, got, err)
+		}
 	}
-	key := func(k string) { t.Helper(); sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", k) }
+	key := func(k string) {
+		t.Helper()
+		if _, err := d.Input(t.Context(), "a", api.InputRequest{Key: k}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	say("please wait")
 	is("thinking", "working", 5*time.Second)
-	key("Escape")
+	key("escape")
 	is("interrupted", "ready", 5*time.Second)
-	key("C-u") // it puts the text back
+	sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", "C-u") // it puts the text back
 
 	say("please run it")
 	is("a prompt", "waiting", 5*time.Second)
+	if got, err := d.Input(t.Context(), "a", api.InputRequest{Text: "no, stop"}); err != nil || got.Entered {
+		t.Errorf("text at a prompt: %+v %v", got, err)
+	}
+	key("enter") // queues that message, and must not approve anything
+	time.Sleep(time.Second)
+	if w := d.activity(r); w != "waiting" && w != "unanswered" || !strings.Contains(screen(), "Do you want to proceed?") {
+		t.Errorf("a message sent at a prompt: %s\n%s", w, screen())
+	}
 	is("a prompt left alone", "unanswered", 12*time.Second)
 	time.Sleep(1500 * time.Millisecond) // the daemon looks once a second
-	key("Enter")
+	key("enter")
 	is("approved, while the command still runs", "working", 4*time.Second)
 	if sh(t, "docker", "exec", c, "sh", "-c", "ls made.txt 2>/dev/null || echo no") != "no" {
 		t.Error("the command had already ended, so this showed nothing")
@@ -579,7 +592,7 @@ func TestRealClaudeActivity(t *testing.T) {
 	is("a question", "waiting", 5*time.Second)
 	is("a question left alone", "unanswered", 12*time.Second)
 	time.Sleep(1500 * time.Millisecond) // the daemon looks once a second
-	key("Enter")
+	key("enter")
 	is("answered", "done", 5*time.Second)
 	for i := range 2 { // the prompt and the question; the turns were too short for "done"
 		select {
@@ -617,6 +630,7 @@ func TestActivityHook(t *testing.T) {
 		{`{"hook_event_name":"StopFailure","error":"rate_limit"}`, "error"},
 		{`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`, "unanswered"},
 		{`not json`, "unanswered"},
+		{`{"hook_event_name":"UserPromptSubmit"}`, "unanswered"}, // queued behind the prompt
 		{`{"hook_event_name":"SessionStart","source":"clear"}`, "ready"},
 	} {
 		if out, err := dockerIn(t.Context(), x.in, "exec", "-i", c, "agent-activity-hook"); err != nil || out != "" {
@@ -633,4 +647,35 @@ func TestActivityHook(t *testing.T) {
 	if got := d.activity(r); got != "" {
 		t.Errorf("a restart kept %q", got)
 	}
+}
+
+func TestInput(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "codex", api.AuthAPIKey)
+	if _, err := d.Input(t.Context(), "a", api.InputRequest{Text: "x"}); err == nil {
+		t.Error("typed into an agent that is off")
+	}
+	on(t, d)
+	screen := func() string { return sh(t, "docker", "exec", c, "tmux", "capture-pane", "-p", "-t", "main") }
+	for _, bad := range []api.InputRequest{{}, {Key: "C-c"}, {Key: "enter", Text: "x"}, {Text: "\x1b"}, {Text: strings.Repeat("x", maxInput+1)}} {
+		if _, err := d.Input(t.Context(), "a", bad); err == nil {
+			t.Errorf("accepted %.40v", bad)
+		}
+	}
+	text := `it's $(id) "quoted"; é`
+	sh(t, "docker", "exec", c, "tmux", "copy-mode", "-t", "main") // as if someone had scrolled up
+	if got, err := d.Input(t.Context(), "a", api.InputRequest{Text: text}); err != nil || got.Entered {
+		t.Errorf("%+v %v; Codex may be asking something", got, err)
+	}
+	eventually(t, "the text is there as given", 3*time.Second, func() bool { return strings.Contains(screen(), text) })
+	if _, err := d.Input(t.Context(), "a", api.InputRequest{Key: "enter"}); err != nil {
+		t.Error(err)
+	}
+	if _, err := d.Input(t.Context(), "a", api.InputRequest{Text: "/exit"}); err != nil {
+		t.Error(err)
+	}
+	d.Input(t.Context(), "a", api.InputRequest{Key: "enter"})
+	eventually(t, "Enter ran the command", 10*time.Second, func() bool {
+		return sh(t, "docker", "inspect", "-f", "{{.RestartCount}}", c) == "1"
+	})
 }

@@ -33,7 +33,11 @@ await_approval() {
 
 case $event in
 SessionStart) [[ $source == compact ]] || put ready ;;
-UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure) put working ;;
+UserPromptSubmit)
+  # A message sent while a prompt is open only waits in line behind it.
+  case $(now) in waiting | unanswered) ;; *) put working ;; esac
+  ;;
+PreToolUse | PostToolUse | PostToolUseFailure) put working ;;
 PermissionRequest)
   put waiting
   [[ $tool != Bash ]] || await_approval

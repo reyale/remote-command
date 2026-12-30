@@ -77,6 +77,7 @@ func TestWebNeedsSignIn(t *testing.T) {
 	for _, x := range [][2]string{
 		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"},
 		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
+		{"POST", "/v1/agents/a/input"}, {"POST", "/v1/hosts/magus/agents/a/input"},
 		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 401 {

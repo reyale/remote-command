@@ -47,6 +47,16 @@ const (
 	ActivityError   = "stopped by an error"
 )
 
+// InputRequest is text to type into an agent's terminal, or one key to press.
+type InputRequest struct {
+	Text string `json:"text,omitempty"`
+	Key  string `json:"key,omitempty"` // enter, escape, up, down, 1 to 4
+}
+
+type InputReply struct {
+	Entered bool `json:"entered"` // false if the text is typed but still needs Enter
+}
+
 // NotifySettings say where notifications go. The token is never sent back.
 type NotifySettings struct {
 	URL   string `json:"url"` // server and topic, empty if off
