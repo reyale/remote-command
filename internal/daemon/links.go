@@ -529,6 +529,7 @@ type checkMessage struct {
 	Host     linkedHost   `json:"host"` // address left out
 	Password webPassword  `json:"password"`
 	Notify   notifyTarget `json:"notify"`
+	Recipes  []recipeHead `json:"recipes"`
 	Others   []linkedHost `json:"others"`
 	// Only in replies.
 	Agents   []api.Agent `json:"agents"`
@@ -544,6 +545,7 @@ func (l *links) greeting() checkMessage {
 	return checkMessage{
 		Host:     linkedHost{ID: l.id(), Name: l.d.host, Port: l.d.web.httpsPort()},
 		Password: l.d.web.password(), Notify: l.d.notify.target(), Others: l.known(),
+		Recipes: l.d.recipes.heads(),
 	}
 }
 
@@ -723,6 +725,7 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 	if err := l.d.notify.adopt(m.Notify, false); err != nil {
 		log.Printf("notification settings from %s: %v", h.Name, err)
 	}
+	l.fetchRecipes(ctx, h, m.Recipes) // the other host fetches ours at its own next check
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.state == nil {
@@ -968,28 +971,28 @@ func (d *Daemon) clusterHandler() http.Handler {
 	m.HandleFunc("GET /v1/all", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.All(r.Context()), nil)
 	})
-	m.HandleFunc("GET /v1/hosts/{host}/doctor", func(w http.ResponseWriter, r *http.Request) {
-		h, self, err := d.links.find(r.PathValue("host"))
-		switch {
-		case err != nil:
-			reply(w, nil, err)
-		case self:
-			reply(w, d.Doctor(r.Context()), nil)
-		default:
-			d.links.forward(w, r, h, "/v1/doctor")
-		}
-	})
-	m.HandleFunc("GET /v1/hosts/{host}/repos", func(w http.ResponseWriter, r *http.Request) {
-		h, self, err := d.links.find(r.PathValue("host"))
-		switch {
-		case err != nil:
-			reply(w, nil, err)
-		case self:
-			reply(w, d.Repos(), nil)
-		default:
-			d.links.forward(w, r, h, "/v1/repos")
-		}
-	})
+	for _, x := range hostCalls {
+		method, sub := x[0], x[1]
+		m.HandleFunc(method+" /v1/hosts/{host}"+sub, func(w http.ResponseWriter, r *http.Request) {
+			h, self, err := d.links.find(r.PathValue("host"))
+			image := r.PathValue("image")
+			if err == nil && image != "" && !nameOK(image) {
+				err = badf("no image called %q", image)
+			}
+			if err != nil {
+				reply(w, nil, err)
+				return
+			}
+			path := "/v1" + strings.Replace(sub, "{image}", image, 1)
+			if !self {
+				d.links.forward(w, r, h, path)
+				return
+			}
+			r = r.Clone(r.Context())
+			r.URL = &url.URL{Path: path}
+			own.ServeHTTP(w, r)
+		})
+	}
 	for _, x := range peerCalls {
 		method, sub := x[0], x[1]
 		m.HandleFunc(method+" /v1/hosts/{host}/agents/{name}"+sub, func(w http.ResponseWriter, r *http.Request) {
@@ -1015,11 +1018,18 @@ func (d *Daemon) clusterHandler() http.Handler {
 	return m
 }
 
+// hostCalls is what linked hosts may ask about the host itself. Recipes are not
+// changed this way: that is done on one host and spreads.
+var hostCalls = [][2]string{
+	{"GET", "/doctor"}, {"GET", "/repos"}, {"GET", "/images"}, {"GET", "/images/{image}"},
+	{"POST", "/images/{image}/build"}, {"GET", "/images/{image}/log"},
+}
+
 // peerCalls is what linked hosts may ask of each other. Commands to run in a
 // terminal are left out: a host never runs a command line from another one.
 var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
-	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"},
+	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"}, {"PUT", "/image"},
 	{"POST", "/create"}, {"GET", "/signin"}, {"POST", "/signin"}, {"DELETE", "/signin"}, {"POST", "/signin/code"},
 }
 
@@ -1061,8 +1071,17 @@ func (l *links) peerHandler() http.Handler {
 		}
 		reply(w, out, nil)
 	})
-	m.Handle("GET /v1/doctor", own)
-	m.Handle("GET /v1/repos", own)
+	for _, x := range hostCalls {
+		m.Handle(x[0]+" /v1"+x[1], own)
+	}
+	m.HandleFunc("GET /v1/peer/recipes/{image}", func(w http.ResponseWriter, r *http.Request) {
+		x, ok := l.d.recipes.get(r.PathValue("image"))
+		if !ok && x.Version == 0 { // a deleted one is sent too
+			reply(w, nil, badf("no such recipe"))
+			return
+		}
+		reply(w, x, nil)
+	})
 	m.HandleFunc("POST /v1/peer/leave", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, l.drop(peerID(r)))
 	})

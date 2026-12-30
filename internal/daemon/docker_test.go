@@ -694,7 +694,7 @@ func created(t *testing.T, typ, image string) (*Daemon, string) {
 		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
 	})
 	a, err := d.Create(t.Context(), "a", api.CreateRequest{Type: typ, Repo: d.Repos()[0]})
-	if err != nil || a.State != "needs setup" || a.Image != DefaultImage {
+	if err != nil || a.State != "needs setup" || a.Image != "base" {
 		t.Fatalf("%+v %v", a, err)
 	}
 	r, _ := d.store.get("a")
@@ -799,5 +799,102 @@ func TestUsageOfARealContainer(t *testing.T) {
 	a, err := d.Get(t.Context(), "a")
 	if err != nil || a.UsedCPUs < 0.6 || a.UsedCPUs > 1.3 || a.UsedMemoryMB < 1 || a.UsedMemoryMB > 512 {
 		t.Errorf("%+v %v; docker says %s", a, err, sh(t, "docker", "stats", "--no-stream", "--format", "{{.CPUPerc}} {{.MemUsage}}", c))
+	}
+}
+
+// TestAgentsGetTheirImageBuilt uses the real standard image for the builds.
+func TestAgentsGetTheirImageBuilt(t *testing.T) {
+	t.Parallel()
+	if exec.Command("docker", "image", "inspect", DefaultImage).Run() != nil {
+		t.Skip("the standard image is not built")
+	}
+	d, c := live(t, "claude", api.AuthAPIKey)
+	d.cfg.Images = d.cfg.Prefix + "i/"
+	t.Cleanup(func() { exec.Command("docker", "rmi", "-f", d.tag("x")).Run() })
+	recipe := func(line string) {
+		t.Helper()
+		x, _ := d.recipes.get("x")
+		if err := d.recipes.edit("x", "FROM "+DefaultImage+"\n"+line+"\n", x.Hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := func() api.Image {
+		t.Helper()
+		is, err := d.Images(t.Context())
+		if err != nil || len(is) != 2 {
+			t.Fatalf("%+v %v", is, err)
+		}
+		return is[1]
+	}
+	// The stand-in for the CLI is in the test image only, so look at the container.
+	has := func(want string) func() bool {
+		return func() bool {
+			out, _ := exec.Command("docker", "inspect", "-f", "{{.Config.Env}}", c).Output()
+			return strings.Contains(string(out), want)
+		}
+	}
+	recipe("ENV STEP=one")
+	if err := d.SetImage("a", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if i := image(); i.State != api.ImageMissing || len(i.Agents) != 1 {
+		t.Errorf("%+v", i)
+	}
+	if err := d.SetState(t.Context(), "a", "on"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it starts on its image", 60*time.Second, has("STEP=one"))
+	if i := image(); i.State != api.ImageReady || i.Built == nil || i.SizeMB == 0 {
+		t.Errorf("%+v", i)
+	}
+	if r, err := d.BuildImage(t.Context(), "x", false); err != nil || r.Started {
+		t.Errorf("built one that is up to date: %+v %v", r, err)
+	}
+
+	recipe("RUN exit 3")
+	if i := image(); i.State != api.ImageStale {
+		t.Errorf("%+v", i)
+	}
+	if err := d.Restart(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the build fails", 60*time.Second, func() bool { return image().Failed })
+	eventually(t, "it runs on the older image", 20*time.Second, func() bool {
+		a, err := d.Get(t.Context(), "a")
+		return err == nil && a.State == "running" && has("STEP=one")()
+	})
+	if s, err := d.BuildLog("x"); err != nil || !strings.Contains(s, "exit 3") {
+		t.Errorf("%q %v", s, err)
+	}
+
+	for _, bad := range []string{"USER root", `ENTRYPOINT ["sh"]`} {
+		recipe(bad)
+		b := d.builds.start("x")
+		<-b.done
+		if b.err == nil || !strings.Contains(b.err.Error(), "USER agent") {
+			t.Errorf("%s: %v", bad, b.err)
+		}
+	}
+	recipe("ENV STEP=two")
+	if err := d.Restart(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it moves to the new image", 60*time.Second, has("STEP=two"))
+
+	if err := d.RemoveImage("x"); err == nil {
+		t.Error("deleted an image in use")
+	}
+	if err := d.SetState(t.Context(), "a", "off"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := d.agent("a")
+	r.Image = testImage
+	d.store.put(r)
+	tag := d.tag("x")
+	if err := d.RemoveImage("x"); err != nil {
+		t.Error(err)
+	}
+	if exec.Command("docker", "image", "inspect", tag).Run() == nil {
+		t.Error("the image is still there")
 	}
 }

@@ -36,6 +36,7 @@ type Config struct {
 	Prefix    string // container name prefix
 	Owner     string // label that marks this daemon's containers
 	WebAddr   string // where the website listens once it is on
+	Images    string // what the names of recipes' images start with
 	Repos     string // where the website looks for repositories to clone
 	Discovery string // multicast address for finding other hosts, or "off"
 }
@@ -45,9 +46,12 @@ func DefaultConfig(home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", Repos: user, WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
+	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", Repos: user, Images: "agentctl/", WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
 	if v := os.Getenv("AGENTCTL_CLONES"); v != "" {
 		c.CloneDir = v
+	}
+	if v := os.Getenv("AGENTCTL_IMAGES"); v != "" {
+		c.Images = v
 	}
 	if v := os.Getenv("AGENTCTL_REPOS"); v != "" {
 		c.Repos = v
@@ -77,6 +81,8 @@ type Daemon struct {
 	links    *links
 	notify   *notifier
 	sampler  *sampler
+	recipes  *recipes
+	builds   *builder
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -109,6 +115,11 @@ func New(cfg Config) (*Daemon, error) {
 		signIns:  map[string]*signInJob{},
 		sampler:  newSampler(cfg.Home),
 	}
+	d.builds = &builder{d: d, last: map[string]*build{}}
+	if d.recipes, err = openRecipes(cfg.Home, host); err != nil {
+		return nil, fmt.Errorf("reading the image recipes: %w", err)
+	}
+	d.recipes.gone = d.dropImage
 	if d.notify, err = openNotifier(d); err != nil {
 		return nil, fmt.Errorf("reading the notification settings: %w", err)
 	}
@@ -167,9 +178,16 @@ func state(r record, c container, exists bool) string {
 func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	c, ok := cs[r.Name]
 	a := api.Agent{
-		Host: d.host, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: r.Image,
+		Host: d.host, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: d.imageName(r.Image),
 		MemoryMB: r.MemoryMB, CPUs: r.CPUs, On: r.On, State: state(r, c, ok),
 		RemoteControl: r.Auth == api.AuthAccount,
+	}
+	building, failed := d.builds.progress(r.Image)
+	a.Building = building && r.On
+	if a.State == "stopped outside agentctl" && building {
+		a.State = "building image"
+	} else if a.State == "stopped outside agentctl" && failed {
+		a.State = "image build failed"
 	}
 	if a.State == "running" {
 		a.Activity = activities[d.activity(r)]
@@ -228,15 +246,12 @@ func (d *Daemon) Add(ctx context.Context, q api.AddRequest) error {
 	if known && !old.Removed {
 		return badf("there is already an agent called %q", q.Name)
 	}
-	r := record{Name: q.Name, Type: q.Type, Image: q.Image, MemoryMB: q.MemoryMB, CPUs: q.CPUs}
+	r := record{Name: q.Name, Type: q.Type, Image: d.resolveImage(q.Image), MemoryMB: q.MemoryMB, CPUs: q.CPUs}
 	if known {
 		if old.Type != q.Type {
 			return badf("%q was a %s agent and its data is still kept; use another name", q.Name, old.Type)
 		}
 		r.Auth = old.Auth
-	}
-	if r.Image == "" {
-		r.Image = DefaultImage
 	}
 	if r.MemoryMB == 0 {
 		r.MemoryMB = d.hostMB / 2
@@ -372,6 +387,9 @@ func (d *Daemon) imageID(ctx context.Context, image string) (string, error) {
 		if image == DefaultImage {
 			return "", badf("the standard image is not built yet; run: agentctl image update")
 		}
+		if n := d.recipeOf(image); n != "" {
+			return "", badf("the image %s is not built yet; run: agentctl image build %s", n, n)
+		}
 		return "", badf("image %s was not found", image)
 	}
 	return strings.TrimSpace(id), nil
@@ -462,6 +480,29 @@ func (d *Daemon) SetState(ctx context.Context, name, want string) error {
 	if r.Auth == "" {
 		return badf("%s needs setup first; run: agentctl setup %s", name, name)
 	}
+	cs, err := d.containers(ctx)
+	if err != nil {
+		return err
+	}
+	if c, ok := cs[name]; !ok || !c.up() {
+		recipe, err := d.needsBuild(ctx, r.Image)
+		if err != nil {
+			return err
+		}
+		if recipe != "" {
+			r.On, r.Failed = true, false
+			if err := d.store.put(r); err != nil {
+				return err
+			}
+			if ok { // it would be replaced anyway, and a restart of the daemon meanwhile starts agents that have none
+				if _, err := docker(ctx, "rm", d.cname(name)); err != nil {
+					return err
+				}
+			}
+			d.buildFor(name, recipe, false)
+			return nil
+		}
+	}
 	if _, err := d.imageID(ctx, r.Image); err != nil {
 		return err
 	}
@@ -480,6 +521,12 @@ func (d *Daemon) Restart(ctx context.Context, name string) error {
 	}
 	if !r.On {
 		return badf("%s is off; run: agentctl on %s", name, name)
+	}
+	if recipe, err := d.needsBuild(ctx, r.Image); err != nil {
+		return err
+	} else if recipe != "" {
+		d.buildFor(name, recipe, true) // it keeps running until the image is there
+		return nil
 	}
 	if _, err := d.imageID(ctx, r.Image); err != nil {
 		return err
@@ -566,29 +613,38 @@ func (d *Daemon) setupName(name string) string { return d.cname(name) + "-setup"
 // setupBox returns the docker arguments of the container that signs an agent in,
 // up to and including the image.
 func (d *Daemon) setupBox(ctx context.Context, name, auth string) ([]string, error) {
-	if auth != api.AuthAccount && auth != api.AuthAPIKey {
-		return nil, badf("sign-in method must be account or apikey")
-	}
-	a, err := d.Get(ctx, name)
+	r, err := d.setupCheck(ctx, name, auth)
 	if err != nil {
 		return nil, err
-	}
-	switch a.State {
-	case "running", "restarting", "started outside agentctl":
-		return nil, badf("%s is running; run agentctl off %s before changing its sign-in", name, name)
-	}
-	r, err := d.agent(name)
-	if err != nil {
-		return nil, err
-	}
-	if r.Type == "codex" && auth == api.AuthAccount {
-		return nil, badf("Codex with a ChatGPT account is not built yet; use --api-key")
 	}
 	id, err := d.imageID(ctx, r.Image)
 	if err != nil {
 		return nil, err
 	}
 	return append(d.boxArgs(r), "--env", "AGENT_AUTH="+auth, id), nil
+}
+
+// setupCheck says whether an agent can be signed in now.
+func (d *Daemon) setupCheck(ctx context.Context, name, auth string) (record, error) {
+	if auth != api.AuthAccount && auth != api.AuthAPIKey {
+		return record{}, badf("sign-in method must be account or apikey")
+	}
+	a, err := d.Get(ctx, name)
+	if err != nil {
+		return record{}, err
+	}
+	switch a.State {
+	case "running", "restarting", "started outside agentctl":
+		return record{}, badf("%s is running; run agentctl off %s before changing its sign-in", name, name)
+	}
+	r, err := d.agent(name)
+	if err != nil {
+		return record{}, err
+	}
+	if r.Type == "codex" && auth == api.AuthAccount {
+		return record{}, badf("Codex with a ChatGPT account is not built yet; use --api-key")
+	}
+	return r, nil
 }
 
 func (d *Daemon) SetAuth(name, auth string) error {

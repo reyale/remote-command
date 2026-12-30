@@ -70,12 +70,15 @@ func (d *Daemon) Create(ctx context.Context, name string, q api.CreateRequest) (
 	if q.Type == "agy" {
 		return api.Agent{}, badf("agy asks questions while signing in, so add it with: agentctl add")
 	}
+	if _, ok := d.recipes.get(q.Image); !ok && q.Image != "" && q.Image != "base" {
+		return api.Agent{}, badf("no image called %q", q.Image)
+	}
 	u, err := url.Parse(q.Repo)
 	remote := err == nil && (u.Scheme == "https" || u.Scheme == "ssh") && u.Host != "" && !strings.HasPrefix(u.Host, "-")
 	if !remote && !scpRepo.MatchString(q.Repo) && !slices.Contains(d.Repos(), q.Repo) {
 		return api.Agent{}, badf("choose a repository from the list, or give an address that starts with https:// or git@")
 	}
-	if err := d.Add(ctx, api.AddRequest{Name: name, Type: q.Type, Repo: q.Repo}); err != nil {
+	if err := d.Add(ctx, api.AddRequest{Name: name, Type: q.Type, Repo: q.Repo, Image: q.Image}); err != nil {
 		return api.Agent{}, err
 	}
 	return d.Get(ctx, name)
@@ -134,11 +137,14 @@ func (d *Daemon) SignIn(ctx context.Context, name string, q api.SignInRequest) e
 	if r.Type == "agy" {
 		return badf("agy asks questions while signing in; run: agentctl setup %s", name)
 	}
-	box, err := d.setupBox(ctx, name, q.Auth) // refuses while the agent runs
+	if _, err := d.setupCheck(ctx, name, q.Auth); err != nil {
+		return err
+	}
+	recipe, err := d.needsBuild(ctx, r.Image)
 	if err != nil {
 		return err
 	}
-	jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInLimit)
+	jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), signInLimit+buildLimit)
 	j := &signInJob{auth: q.Auth, state: "working", cancel: cancel}
 	d.mu.Lock()
 	if old := d.signIns[name]; old != nil && old.state == "working" {
@@ -155,7 +161,20 @@ func (d *Daemon) SignIn(ctx context.Context, name string, q api.SignInRequest) e
 		if q.Auth == api.AuthAccount {
 			cmd = []string{"bash", "-c", signInScript}
 		}
-		out, err := runIn(jctx, key+"\n", "docker", append(append(run, box...), cmd...)...)
+		if recipe != "" {
+			b := d.builds.start(recipe)
+			select {
+			case <-b.done: // if it failed, an older image may still do
+			case <-jctx.Done():
+			}
+		}
+		jctx, stop := context.WithTimeout(jctx, signInLimit)
+		defer stop()
+		var out string
+		box, err := d.setupBox(jctx, name, q.Auth)
+		if err == nil {
+			out, err = runIn(jctx, key+"\n", "docker", append(append(run, box...), cmd...)...)
+		}
 		if jctx.Err() != nil {
 			// Stopping the docker command does not stop the container.
 			docker(context.WithoutCancel(ctx), "stop", "-t", "1", d.setupName(name))
@@ -210,7 +229,10 @@ func (d *Daemon) SignInStatus(ctx context.Context, name string) (api.SignInStatu
 		return api.SignInStatus{State: "none"}, nil
 	}
 	out := api.SignInStatus{State: j.state, Message: j.message}
-	if j.state == "working" && j.auth == api.AuthAccount {
+	r, _ := d.agent(name)
+	if building, _ := d.builds.progress(r.Image); j.state == "working" && building {
+		out.Message = "Building its image first. This can take some minutes."
+	} else if j.state == "working" && j.auth == api.AuthAccount {
 		// It fails while the container is starting or ending, which is fine.
 		if s, err := docker(ctx, "exec", d.setupName(name), "tmux", "capture-pane", "-p", "-t", "main"); err == nil {
 			out.URL, out.Message = signInURL.FindString(s), saidLast(s)

@@ -71,6 +71,24 @@ host's condition is named as in Kubernetes: `DiskPressure` (under 5% free),
 `MemoryPressure` (under 5% available, or work waited for memory for 10% of the last
 minute) or `CPUPressure` (work waited for a CPU for half of it).
 
+To give agents more tools, write a recipe: a Dockerfile that adds to the standard
+image.
+
+```sh
+agentctl image edit node            # opens your editor; or --file FILE
+agentctl set blog --image node      # or: agentctl add blog --image node ...
+agentctl restart blog
+agentctl image ls                   # what is built where, and who uses it
+```
+
+Linked hosts keep the same recipes, sent over their encrypted connection. Images are
+not sent: a host builds one when an agent there is turned on or restarted and the
+image is missing, its recipe changed or the standard image is newer. Until that is
+done a running agent keeps going, and if it fails the agent uses its older image. If
+a recipe is edited on two hosts that are out of contact, one edit wins and the other
+is kept under a name such as `node-laptop`. Recipes are also plain files in
+`~/.local/share/agentctl/images`. Keep passwords and keys out of them.
+
 To hear about it on your phone, use [ntfy](https://ntfy.sh):
 
 ```
@@ -100,13 +118,14 @@ agentctl web off
 ```
 
 It lists the agents and can turn them on or off, restart them, change their
-limits, and switch between a Claude agent's conversations. Screen shows an
+limits or image, and switch between a Claude agent's conversations. Screen shows an
 agent's terminal and lets you type into it and answer its prompts, so whoever has
-the password can tell your agents what to do.
+the password can tell your agents what to do. Images shows what is built on each host,
+with the recipes, and can start a build.
 
 It can also add Claude and Codex agents and sign them in. It only clones: a git
 repository from the host's home folder, or one at an `https://` or `git@` address,
-with that host's own git access. Sharing a folder, picking an image, adding agy
+with that host's own git access. Sharing a folder, writing a recipe, adding agy
 agents and removing agents need the command line.
 
 The site is HTTPS on port 7443 and refuses connections from public addresses.

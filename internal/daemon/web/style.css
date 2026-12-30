@@ -82,7 +82,17 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .fold > p { padding-left: 20px; }
 .group > .body { margin-top: 14px; }
 .sign { color: var(--soft); font-size: .9375rem; margin-top: 10px; }
-.group .add { margin-top: 12px; }
+.more { display: flex; gap: 8px; margin-top: 12px; }
+.image { color: var(--soft); font-size: .9375rem; }
+#images-note { color: var(--soft); margin-top: 12px; font-size: .9375rem; }
+#images-note.error { color: var(--bad); }
+#images-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60dvh; overflow: auto; }
+#images-list li { padding: 12px 0; border-top: 1px solid var(--line); }
+#images-list .buttons { justify-content: flex-start; flex-wrap: wrap; margin-top: 10px; }
+#images-list p { color: var(--soft); font-size: .9375rem; margin-top: 4px; overflow-wrap: anywhere; }
+#images-list p.error { color: var(--bad); }
+#images-view .bar { margin-top: 14px; }
+#images-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55dvh; overflow: auto; font-size: .8125rem; }
 select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 12px; width: 100%; }
 #add-url, #add-key { margin-top: 8px; }
 #add .hint, #code-wait { margin-top: 8px; }

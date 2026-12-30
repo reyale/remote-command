@@ -36,6 +36,7 @@ type Agent struct {
 	State         string  `json:"state"`
 	RemoteControl bool    `json:"remote_control"`
 	Activity      string  `json:"activity,omitempty"` // while running, if the agent reports it
+	Building      bool    `json:"building,omitempty"` // its image is being built
 	UsedCPUs      float64 `json:"used_cpus,omitempty"`
 	UsedMemoryMB  int64   `json:"used_memory_mb,omitempty"`
 }
@@ -75,10 +76,54 @@ type AddRequest struct {
 	CPUs     float64 `json:"cpus,omitempty"`
 }
 
+// Recipe is a Dockerfile that adds to the standard image.
+type Recipe struct {
+	Text    string `json:"text"`
+	Hash    string `json:"hash"`
+	Version int64  `json:"version"`
+	By      string `json:"by"` // host where it was last changed
+}
+
+type RecipeRequest struct {
+	Text string `json:"text"`
+	Was  string `json:"was"` // hash of the text that was edited, empty for a new recipe
+}
+
+// Image is a recipe's image on one host. The standard one is called "base".
+type Image struct {
+	Name   string     `json:"name"`
+	State  string     `json:"state"`
+	Note   string     `json:"note,omitempty"`
+	Failed bool       `json:"failed,omitempty"` // the last build did
+	Built  *time.Time `json:"built,omitempty"`
+	SizeMB int64      `json:"size_mb"`
+	Agents []string   `json:"agents"` // on this host
+}
+
+const (
+	ImageReady    = "ready"
+	ImageMissing  = "not built"
+	ImageStale    = "out of date"
+	ImageBuilding = "building"
+)
+
+type ImageRequest struct {
+	Image string `json:"image"`
+}
+
+type BuildRequest struct {
+	Force bool `json:"force,omitempty"`
+}
+
+type BuildReply struct {
+	Started bool `json:"started"` // false if it is up to date
+}
+
 // CreateRequest adds an agent from the website.
 type CreateRequest struct {
-	Type string `json:"type"`
-	Repo string `json:"repo"`
+	Type  string `json:"type"`
+	Repo  string `json:"repo"`
+	Image string `json:"image,omitempty"`
 }
 
 type SignInRequest struct {

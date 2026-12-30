@@ -48,11 +48,17 @@ const looks = {
   "needs setup": "warn",
   "stopped outside agentctl": "warn",
   "started outside agentctl": "warn",
+  "building image": "warn",
+  "image build failed": "bad",
 };
+const isUp = (a) => ["running", "restarting", "started outside agentctl", "building image"].includes(a.state);
 
 function note(a) {
   if (problems.has(a.key)) return problems.get(a.key);
   if (a.state === "failed") return "It kept crashing, so it was stopped. Open Screen to see why, then turn it on again.";
+  if (a.state === "image build failed") return `Its image did not build. See Images under ${a.hostName}, then turn it on again.`;
+  if (a.state === "building image") return "It starts when its image is built. This can take some minutes.";
+  if (a.building && a.live) return "A newer image is being built for it.";
   if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
   return "";
 }
@@ -108,6 +114,8 @@ function render(hosts) {
     count.classList.toggle("warn", waits + failed > 0);
     g.querySelector(".add").hidden = !live || !!h.error;
     g.querySelector(".add").onclick = () => openAdd(h);
+    g.querySelector(".images").hidden = !live || !!h.error;
+    g.querySelector(".images").onclick = () => openImages(h);
     g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
     renderAgents(g.querySelector(".agents"), all.filter((a) => a.hostID === h.id));
   });
@@ -151,7 +159,7 @@ function renderAgents(list, agents) {
     el.agent = a;
     foldable(el, `agent ${a.key}`, a.name);
     const doing = busy.get(a.key);
-    const up = ["running", "restarting", "started outside agentctl"].includes(a.state);
+    const up = isUp(a);
     const set = (sel, text) => {
       const n = el.querySelector(sel);
       if (n.textContent !== text) n.textContent = text;
@@ -167,6 +175,7 @@ function renderAgents(list, agents) {
       : `limits ${a.cpus} CPUs, ${gb(a.memory_mb)} GB`;
     set(".facts", a.memory_mb ? `${a.type} · ${limits}` : a.type);
     set(".sign", `Sign-in: ${signIn}`);
+    set(".image", a.image ? `Image: ${imageLabel(a.image)}` : "");
     set(".folder", a.dir);
     set(".note", note(a));
     el.querySelector(".note").hidden = !note(a);
@@ -263,7 +272,7 @@ const interrupts = "Anything it is doing now is interrupted. Its conversation is
 
 async function power(a) {
   if (a.state === "needs setup") return openAdd(null, a);
-  if (["running", "restarting", "started outside agentctl"].includes(a.state)) {
+  if (isUp(a)) {
     if (await ask(`Turn off ${title(a)}?`, interrupts, "Turn off")) change(a, "turning off…", "PUT", "state", { state: "off" });
   } else {
     change(a, "turning on…", "PUT", "state", { state: "on" });
@@ -274,14 +283,128 @@ async function restart(a) {
   if (await ask(`Restart ${title(a)}?`, interrupts, "Restart")) change(a, "restarting…", "POST", "restart");
 }
 
+const imageLabel = (name) => (name === "base" ? "standard" : name);
+
+// fillImages offers a host's images in a list. It returns whether that worked.
+async function fillImages(select, hostID, chosen, still) {
+  select.replaceChildren(new Option(imageLabel(chosen), chosen));
+  const list = await call("GET", hostPath(hostID, "images")).catch(() => null);
+  if (!list || !still()) return;
+  const picked = select.value;
+  const names = list.map((i) => i.name);
+  if (!names.includes(chosen)) names.push(chosen);
+  select.replaceChildren(...names.map((n) => new Option(imageLabel(n), n)));
+  select.value = picked;
+}
+
+let imagesFor = 0; // counts openings of the dialog
+async function openImages(h) {
+  const mine = ++imagesFor;
+  let viewing = false;
+  const note = (text, bad) => {
+    $("images-note").textContent = text;
+    $("images-note").hidden = !text;
+    $("images-note").classList.toggle("error", !!bad);
+  };
+  const view = async (what, get) => {
+    let text;
+    try {
+      text = await get();
+    } catch (e) {
+      if (e instanceof SignedOut) return showLogin();
+      return note(e.message, true);
+    }
+    if (mine !== imagesFor) return;
+    viewing = true;
+    $("images-what").textContent = what;
+    $("images-text").textContent = text || "Nothing yet.";
+    $("images-view").hidden = false;
+    $("images-list").hidden = true;
+  };
+  const back = () => {
+    viewing = false;
+    $("images-view").hidden = true;
+    $("images-list").hidden = false;
+  };
+  const path = (i, sub) => hostPath(h.id, `images/${encodeURIComponent(i.name)}${sub}`);
+  const item = (i) => {
+    const li = document.createElement("li");
+    const add = (parent, tag, text, cls) => {
+      const el = document.createElement(tag);
+      el.textContent = text;
+      if (cls) el.className = cls;
+      parent.append(el);
+      return el;
+    };
+    const top = add(li, "div", "", "top");
+    add(top, "h3", imageLabel(i.name));
+    const state = add(top, "span", "", `state ${{ ready: "good", "out of date": "warn", building: "warn" }[i.state] || ""}`);
+    add(state, "i", "");
+    add(state, "span", i.state);
+    if (i.note) add(li, "p", i.note, i.failed ? "error" : "");
+    const facts = [];
+    if (i.built) facts.push(`${(i.size_mb / 1000).toFixed(1)} GB`, `built ${new Date(i.built).toLocaleDateString([], { dateStyle: "medium" })}`);
+    facts.push(i.agents.length ? `used by ${i.agents.join(", ")}` : "not used here");
+    add(li, "p", facts.join(" · "));
+    if (i.name === "base") return li;
+    const buttons = add(li, "div", "", "buttons");
+    if (i.state !== "ready" && i.state !== "building") {
+      add(buttons, "button", i.failed ? "Try again" : "Build now").onclick = async (e) => {
+        e.target.disabled = true;
+        try {
+          await call("POST", path(i, "/build"), {});
+        } catch (err) {
+          if (err instanceof SignedOut) return showLogin();
+          return note(err.message, true);
+        }
+        load();
+      };
+    }
+    add(buttons, "button", "Recipe").onclick = () => view(`Recipe of ${i.name}`, async () => (await call("GET", path(i, ""))).text);
+    if (i.state === "building" || i.failed) add(buttons, "button", "Build output").onclick = () => view(`Output of ${i.name}`, () => call("GET", path(i, "/log")));
+    return li;
+  };
+  let last = "";
+  const load = async () => {
+    let list;
+    try {
+      list = await call("GET", hostPath(h.id, "images"));
+    } catch (e) {
+      if (mine !== imagesFor) return;
+      if (e instanceof SignedOut) return showLogin();
+      return note(e instanceof TypeError ? "Can’t reach this host." : e.message, true);
+    }
+    if (mine !== imagesFor) return;
+    note(list.length > 1 ? "" : "There are no images of your own yet.");
+    // Redrawn only when something changed, so that a tap is not lost.
+    if (last !== (last = JSON.stringify(list))) $("images-list").replaceChildren(...list.map(item));
+  };
+  $("images-title").textContent = `Images on ${h.name}`;
+  $("images-list").replaceChildren();
+  $("images-back").onclick = back;
+  back();
+  note("Loading…");
+  if (!$("images").open) $("images").showModal();
+  while (mine === imagesFor) {
+    if (!viewing && !document.hidden) await load();
+    await new Promise((r) => setTimeout(r, REFRESH));
+  }
+}
+$("images-close").onclick = () => $("images").close();
+$("images").onclose = () => {
+  imagesFor++;
+  refresh();
+};
+
 let limitsFor = null;
 function openLimits(a) {
   limitsFor = a;
-  $("limits-title").textContent = `Limits for ${title(a)}`;
+  $("limits-title").textContent = `Settings for ${title(a)}`;
   $("memory").value = gb(a.memory_mb);
   $("cpus").value = a.cpus;
-  $("limits-hint").textContent = `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. Changes apply at once, without a restart.`;
+  $("limits-hint").textContent = `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. These apply at once, without a restart.`;
   $("limits-error").textContent = "";
+  fillImages($("image"), a.hostID, a.image || "base", () => limitsFor === a);
   $("limits").showModal();
 }
 $("limits-cancel").onclick = () => $("limits").close();
@@ -293,6 +416,7 @@ $("limits-form").onsubmit = async (e) => {
   if (+$("cpus").value !== limitsFor.cpus) body.cpus = +$("cpus").value;
   try {
     if (Object.keys(body).length) await call("PUT", agentPath(limitsFor, "limits"), body);
+    if ($("image").value !== (limitsFor.image || "base")) await call("PUT", agentPath(limitsFor, "image"), { image: $("image").value });
     $("limits").close();
     refresh();
   } catch (err) {
@@ -313,7 +437,7 @@ async function openAdd(host, agent) {
   $("add-title").textContent = agent ? `Sign in ${title(agent)}` : `Add an agent on ${host.name}`;
   $("add-ok").textContent = agent ? "Sign in" : "Add";
   $("add-error").textContent = "";
-  $("add-new").hidden = !!agent;
+  $("add-new").hidden = $("add-pick").hidden = !!agent;
   $("add-name").required = !agent;
   $("add-ok").disabled = false;
   const type = () => (agent ? agent.type : $("add-type").value);
@@ -346,6 +470,7 @@ async function openAdd(host, agent) {
     if (s && s.state === "working" && mine === adding) followSignIn(mine, agent, () => openAdd(host, agent));
     return;
   }
+  fillImages($("add-image"), host.id, "base", () => mine === adding);
   const repos = await call("GET", hostPath(host.id, "repos")).catch(() => []);
   if (mine !== adding || $("add-url").value) return;
   $("add-repo").prepend(...repos.map((r) => new Option(r.replace(/^\/home\/[^/]+\//, "~/"), r)));
@@ -374,7 +499,7 @@ async function submitAdd(mine, host, agent, type) {
       const name = $("add-name").value;
       const path = `agents/${encodeURIComponent(name)}`;
       $("add-ok").textContent = "Cloning…";
-      const a = await call("POST", hostPath(host.id, `${path}/create`), { type, repo: $("add-repo").value || $("add-url").value.trim() });
+      const a = await call("POST", hostPath(host.id, `${path}/create`), { type, repo: $("add-repo").value || $("add-url").value.trim(), image: $("add-image").value });
       agent = { ...a, hostID: host.id, hostName: host.name, hostSelf: host.self, key: `${host.id}/${name}` };
       refresh();
       if (a.auth) {
@@ -384,7 +509,7 @@ async function submitAdd(mine, host, agent, type) {
       }
       if (mine !== adding) return; // closed meanwhile; its card offers to sign in
       $("add-title").textContent = `Sign in ${title(agent)}`;
-      $("add-new").hidden = true;
+      $("add-new").hidden = $("add-pick").hidden = true;
       $("add-name").required = $("add-url").required = false;
       $("add-form").onsubmit = (e) => {
         e.preventDefault();
@@ -448,6 +573,7 @@ async function followSignIn(mine, agent, fail) {
       $("code-form").hidden = true;
       return fail(new Error(s.message || "Signing in did not start. Try again."));
     }
+    if (s && !s.url) $("code-wait").textContent = s.message || "Starting…";
     if (s && s.url) {
       if ($("code-steps").hidden) $("code-wait").textContent = "";
       $("code-steps").hidden = false;

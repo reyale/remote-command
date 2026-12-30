@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -29,7 +30,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl ls
   agentctl top                    how busy hosts and agents are
   agentctl add NAME --type claude|codex|agy (--repo PATH_OR_URL | --dir FOLDER)
-                    [--account | --api-key] [--memory 12g] [--cpus 6] [--image IMAGE]
+                    [--account | --api-key] [--memory 12g] [--cpus 6] [--image NAME]
                                   signs in and turns it on
   agentctl setup NAME [--account | --api-key]
                                   sign in again, or change how
@@ -39,10 +40,18 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl new NAME               start a fresh conversation, keep the old one
   agentctl sessions NAME          list its conversations
   agentctl resume NAME ID         go back to one (these three: Claude only)
-  agentctl set NAME [--memory 12g] [--cpus 6]
+  agentctl set NAME [--memory 12g] [--cpus 6] [--image NAME]
   agentctl remove NAME            keeps its login, conversations and files
   agentctl remove NAME --purge    deletes them too, after asking
   agentctl doctor                 look for problems on all linked hosts
+  agentctl image ls               images on all linked hosts, and who uses them
+  agentctl image edit NAME [--file FILE]
+                                  write a recipe that adds to the standard image;
+                                  linked hosts get it too
+  agentctl image show | rm NAME   show or delete a recipe
+  agentctl image build NAME       build now, if out of date; agents that are turned
+                                  on or restarted also do this
+  agentctl image log NAME         output of the last build
   agentctl image update           build the standard image with current CLIs
   agentctl web                    show the website's addresses
   agentctl web password           set its password, which turns it on
@@ -100,17 +109,14 @@ func run(args []string) error {
 	case "web":
 		return web(c, rest)
 	case "image":
-		if len(rest) != 1 || rest[0] != "update" {
-			return errors.New("usage: agentctl image update")
-		}
-		return imageUpdate()
+		return image(c, rest)
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
 		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
 		"new": newSession, "sessions": sessions, "resume": resume,
-		"on":      change("PUT", "state", api.StateRequest{State: "on"}, "is on"),
+		"on":      starting(change("PUT", "state", api.StateRequest{State: "on"}, "is on")),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
-		"restart": change("POST", "restart", nil, "restarted"),
+		"restart": starting(change("POST", "restart", nil, "restarted")),
 	}
 	f, ok := verbs[cmd]
 	if !ok {
@@ -132,6 +138,24 @@ func run(args []string) error {
 		}
 	}
 	return f(c, name, rest[1:])
+}
+
+// starting is for commands that build the agent's image first if it is out of date.
+func starting(f func(*api.Client, string, []string) error) func(*api.Client, string, []string) error {
+	return func(c *api.Client, name string, rest []string) error {
+		if err := f(c, name, rest); err != nil {
+			return err
+		}
+		var a api.Agent
+		if c.Do("GET", api.AgentPath(name, ""), nil, &a) == nil && a.Building {
+			host, _, ok := strings.Cut(name, "/")
+			if ok {
+				a.Image = host + "/" + a.Image
+			}
+			fmt.Printf("Its image is being built first; to follow that: agentctl image build %s\n", a.Image)
+		}
+		return nil
+	}
 }
 
 func remove(c *api.Client, name string, args []string) error {
@@ -368,7 +392,7 @@ func list(c *api.Client) error {
 		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NAME\tTYPE\tSTATE\tSIGN-IN\tREMOTE CONTROL\tMEMORY\tCPUS\tFOLDER")
+	fmt.Fprintln(w, "NAME\tTYPE\tIMAGE\tSTATE\tSIGN-IN\tREMOTE CONTROL\tMEMORY\tCPUS\tFOLDER")
 	for _, a := range as {
 		auth, rc := a.Auth, "no"
 		if auth == "" {
@@ -376,8 +400,8 @@ func list(c *api.Client) error {
 		} else if a.RemoteControl {
 			rc = "yes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%.3gg\t%g\t%s\n",
-			a.Name, a.Type, a.State, auth, rc, float64(a.MemoryMB)/1024, a.CPUs, a.Dir)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%.3gg\t%g\t%s\n",
+			a.Name, a.Type, cmp.Or(a.Image, "-"), a.State, auth, rc, float64(a.MemoryMB)/1024, a.CPUs, a.Dir)
 	}
 	return w.Flush()
 }
@@ -417,7 +441,7 @@ func add(c *api.Client, name string, args []string) error {
 	dir := f.String("dir", "", "share this folder instead of making a clone")
 	mem := f.String("memory", "", "memory limit (default: half the host)")
 	cpus := f.Float64("cpus", 0, "CPU limit (default: half the host)")
-	image := f.String("image", "", "container image (default: the standard image)")
+	image := f.String("image", "", "image, from agentctl image ls (default: the standard one)")
 	how := signInFlags(f)
 	if err := parse(f, args); err != nil {
 		return err
@@ -532,6 +556,11 @@ func signIn(c *api.Client, a api.Agent, how signInHow) error {
 	if *account {
 		auth = api.AuthAccount
 	}
+	if a.Image != "base" && !strings.ContainsAny(a.Image, "/:") {
+		if err := buildImage(c, "", a.Image, false); err != nil {
+			return err
+		}
+	}
 	// Check with the daemon first, so nobody answers questions for nothing.
 	var cmd api.Command
 	if err := c.Do("GET", api.AgentPath(name, "setup")+"?auth="+auth, nil, &cmd); err != nil {
@@ -599,6 +628,7 @@ func set(c *api.Client, name string, args []string) error {
 	f := flag.NewFlagSet("set", flag.ContinueOnError)
 	mem := f.String("memory", "", "memory limit")
 	cpus := f.Float64("cpus", 0, "CPU limit")
+	image := f.String("image", "", "image, from agentctl image ls")
 	if err := parse(f, args); err != nil {
 		return err
 	}
@@ -606,8 +636,17 @@ func set(c *api.Client, name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	if mb == 0 && *cpus == 0 {
-		return errors.New("give --memory, --cpus or both")
+	if mb == 0 && *cpus == 0 && *image == "" {
+		return errors.New("give --memory, --cpus or --image")
+	}
+	if *image != "" {
+		if err := c.Do("PUT", api.AgentPath(name, "image"), api.ImageRequest{Image: *image}, nil); err != nil {
+			return err
+		}
+		fmt.Printf("%s uses the image %s from its next restart\n", name, *image)
+		if mb == 0 && *cpus == 0 {
+			return nil
+		}
 	}
 	if err := c.Do("PUT", api.AgentPath(name, "limits"), api.LimitsRequest{MemoryMB: mb, CPUs: *cpus}, nil); err != nil {
 		return err
@@ -917,7 +956,7 @@ func imageUpdate() error {
 		fmt.Println("That did not work; trying again in 5 seconds.")
 		time.Sleep(5 * time.Second)
 	}
-	fmt.Println("Image updated. Agents use it after their next restart.")
+	fmt.Println("Image updated. Agents use it after their next restart, which also rebuilds images made from it.")
 	if n := deleteOldImages(); n > 0 {
 		fmt.Printf("Old images deleted: %d. Ones that agents still use are kept until a later update.\n", n)
 	}

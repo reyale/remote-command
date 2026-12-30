@@ -48,7 +48,7 @@
     <div class="body" hidden>
       <ul class="agents"></ul>
       <p class="empty" hidden>No agents yet.</p>
-      <button class="add">Add agent</button>
+      <div class="more"><button class="add">Add agent</button><button class="images">Images</button></div>
     </div>
   </section>
 </template>
@@ -65,12 +65,13 @@
     <p class="note" hidden></p>
     <div class="body" hidden>
       <p class="sign"></p>
+      <p class="image"></p>
       <p class="folder"></p>
       <div class="actions">
         <button class="power"></button>
         <button class="restart">Restart</button>
         <button class="logs">Screen</button>
-        <button class="limits">Limits</button>
+        <button class="limits">Settings</button>
         <button class="talks">Conversations</button>
       </div>
     </div>
@@ -93,6 +94,9 @@
     <label for="cpus">CPUs</label>
     <input id="cpus" type="number" min="0.1" step="any" inputmode="decimal" required>
     <p class="hint" id="limits-hint"></p>
+    <label for="image">Image</label>
+    <select id="image"></select>
+    <p class="hint">A new image is used from the next restart.</p>
     <p class="error" id="limits-error" role="alert"></p>
     <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
   </form>
@@ -110,6 +114,10 @@
       <select id="add-repo"></select>
       <input id="add-url" placeholder="https:// or git@ address" aria-label="Repository address" autocapitalize="none" spellcheck="false">
       <p class="hint">The agent works in its own clone, so yours stays as it is.</p>
+    </div>
+    <div id="add-pick">
+      <label for="add-image">Image</label>
+      <select id="add-image"></select>
     </div>
     <label for="add-auth">Sign in with</label>
     <select id="add-auth"></select>
@@ -130,6 +138,17 @@
     <p class="error" id="code-error" role="alert"></p>
     <div class="buttons"><button type="button" class="add-cancel" id="code-cancel">Cancel</button><button class="primary" id="code-ok">Finish</button></div>
   </form>
+</dialog>
+
+<dialog id="images" aria-labelledby="images-title">
+  <div class="bar"><h2 id="images-title"></h2><button id="images-close">Close</button></div>
+  <p class="hint">Recipes are the same on all linked hosts. Each host builds an image when an agent needs it. To write one: <code>agentctl image edit NAME</code></p>
+  <p id="images-note" role="status"></p>
+  <ul id="images-list"></ul>
+  <div id="images-view" hidden>
+    <div class="bar"><h3 id="images-what"></h3><button id="images-back">Back</button></div>
+    <pre id="images-text" tabindex="0"></pre>
+  </div>
 </dialog>
 
 <dialog id="talks" aria-labelledby="talks-title">

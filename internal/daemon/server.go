@@ -239,6 +239,47 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		reply(w, v, err)
 	})
+	image := func(r *http.Request) string { return r.PathValue("image") }
+	m.HandleFunc("GET /v1/images", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Images(r.Context())
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/images/{image}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Recipe(image(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("PUT /v1/images/{image}", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.RecipeRequest](r)
+		if err == nil {
+			err = d.recipes.edit(image(r), q.Text, q.Was)
+		}
+		if err == nil {
+			d.links.poke()
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("DELETE /v1/images/{image}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.RemoveImage(image(r)))
+	})
+	m.HandleFunc("POST /v1/images/{image}/build", func(w http.ResponseWriter, r *http.Request) {
+		var v api.BuildReply
+		q, err := decode[api.BuildRequest](r)
+		if err == nil {
+			v, err = d.BuildImage(r.Context(), image(r), q.Force)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/images/{image}/log", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.BuildLog(image(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("PUT /v1/agents/{name}/image", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.ImageRequest](r)
+		if err == nil {
+			err = d.SetImage(name(r), q.Image)
+		}
+		reply(w, nil, err)
+	})
 	m.HandleFunc("GET /v1/repos", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.Repos(), nil)
 	})

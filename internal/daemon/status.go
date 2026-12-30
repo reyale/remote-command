@@ -19,7 +19,8 @@ import (
 // encrypted form can be added later as another type.
 var (
 	statusTypes  = []string{"claude", "codex", "agy"}
-	statusStates = []string{"off", "running", "restarting", "failed", "needs setup", "stopped outside agentctl", "started outside agentctl"}
+	statusStates = []string{"off", "running", "restarting", "failed", "needs setup", "stopped outside agentctl", "started outside agentctl",
+		"building image", "image build failed"}
 
 	statusActivities = []string{api.ActivityReady, api.ActivityWorking, api.ActivityWaiting, api.ActivityDone, api.ActivityError}
 )

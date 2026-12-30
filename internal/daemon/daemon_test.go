@@ -12,7 +12,7 @@ import (
 func newDaemon(t *testing.T) *Daemon {
 	t.Helper()
 	home := t.TempDir()
-	d, err := New(Config{Discovery: "off", Home: home, CloneDir: filepath.Join(home, "clones"), Prefix: "agentctl-unit-", Owner: "unit"})
+	d, err := New(Config{Discovery: "off", Home: home, CloneDir: filepath.Join(home, "clones"), Prefix: "agentctl-unit-", Images: "agentctl-unit/", Owner: "unit"})
 	if err != nil {
 		t.Fatal(err)
 	}

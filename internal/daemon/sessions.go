@@ -65,9 +65,13 @@ func (d *Daemon) inVolume(ctx context.Context, r record, write bool, stdin strin
 	if !write {
 		mount += ",readonly"
 	}
+	image := r.Image
+	if _, err := d.imageID(ctx, image); err != nil {
+		image = DefaultImage // its own may not be built yet
+	}
 	argv := append([]string{"run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "100",
-		"--mount", mount, "--entrypoint", args[0], r.Image}, args[1:]...)
+		"--mount", mount, "--entrypoint", args[0], image}, args[1:]...)
 	return dockerIn(ctx, stdin, argv...)
 }
 
