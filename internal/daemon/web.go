@@ -193,6 +193,16 @@ func (w *website) Off() error {
 	return err
 }
 
+// httpsPort is 0 while the site is off.
+func (w *website) httpsPort() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.srv == nil {
+		return 0
+	}
+	return w.port
+}
+
 func (w *website) Status() api.WebStatus {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -312,6 +322,7 @@ func (w *website) logout(rw http.ResponseWriter, r *http.Request) {
 // agents and changing sign-ins are left to the command line on purpose.
 var webCalls = []string{
 	"GET /v1/agents",
+	"GET /v1/hosts",
 	"PUT /v1/agents/{name}/state",
 	"POST /v1/agents/{name}/restart",
 	"PUT /v1/agents/{name}/limits",

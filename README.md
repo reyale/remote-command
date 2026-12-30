@@ -53,6 +53,16 @@ Browsers warn about its certificate until you install the host's root
 certificate, which the sign-in page links to. Compare its fingerprint with
 `agentctl web` first. It can only vouch for private addresses and local names.
 
+## Other hosts
+
+`agentctl hosts` lists the machines running agentctl on your local network.
+Hosts cannot be linked or control each other yet.
+
+Each daemon announces its name, HTTPS port and status every five seconds by UDP
+multicast to 239.255.71.67, port 7444. If a firewall is on, allow that port from
+the local network. To turn this off, set `AGENTCTL_DISCOVERY=off` for the
+daemon.
+
 ## How it works
 
 - One daemon makes every change, one at a time per agent. The command line talks

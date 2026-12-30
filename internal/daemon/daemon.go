@@ -31,11 +31,12 @@ const (
 )
 
 type Config struct {
-	Home     string // state folder
-	CloneDir string // where agents' clones go
-	Prefix   string // container name prefix
-	Owner    string // label that marks this daemon's containers
-	WebAddr  string // where the website listens once it is on
+	Home      string // state folder
+	CloneDir  string // where agents' clones go
+	Prefix    string // container name prefix
+	Owner     string // label that marks this daemon's containers
+	WebAddr   string // where the website listens once it is on
+	Discovery string // multicast address for finding other hosts, or "off"
 }
 
 func DefaultConfig(home string) (Config, error) {
@@ -43,7 +44,7 @@ func DefaultConfig(home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", WebAddr: DefaultWebAddr}
+	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
 	if v := os.Getenv("AGENTCTL_CLONES"); v != "" {
 		c.CloneDir = v
 	}
@@ -52,6 +53,9 @@ func DefaultConfig(home string) (Config, error) {
 	}
 	if v := os.Getenv("AGENTCTL_WEB_ADDR"); v != "" {
 		c.WebAddr = v
+	}
+	if v := os.Getenv("AGENTCTL_DISCOVERY"); v != "" {
+		c.Discovery = v
 	}
 	sum := sha256.Sum256([]byte(home))
 	c.Owner = hex.EncodeToString(sum[:6])
@@ -65,6 +69,7 @@ type Daemon struct {
 	hostMB   int64
 	hostCPUs int
 	web      *website
+	found    *discovery
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -95,6 +100,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if d.web, err = openWebsite(d); err != nil {
 		return nil, fmt.Errorf("reading the website settings: %w", err)
+	}
+	if d.found, err = openDiscovery(d); err != nil {
+		return nil, fmt.Errorf("setting up discovery: %w", err)
 	}
 	return d, nil
 }

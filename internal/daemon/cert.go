@@ -129,13 +129,18 @@ func (a *authority) fingerprint() string {
 	return strings.ReplaceAll(fmt.Sprintf("% X", sum[:]), " ", ":")
 }
 
+// outward reports whether an interface leads off this host, unlike Docker's.
+func outward(i net.Interface) bool {
+	return i.Flags&net.FlagUp != 0 && i.Flags&net.FlagLoopback == 0 && i.Name != "docker0" &&
+		!strings.HasPrefix(i.Name, "br-") && !strings.HasPrefix(i.Name, "veth")
+}
+
 // hostIPs are this host's private addresses, without Docker's own networks.
 func hostIPs() []net.IP {
 	out := []net.IP{net.IPv4(127, 0, 0, 1), net.IPv6loopback}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
-		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || i.Name == "docker0" ||
-			strings.HasPrefix(i.Name, "br-") || strings.HasPrefix(i.Name, "veth") {
+		if !outward(i) {
 			continue
 		}
 		as, _ := i.Addrs()

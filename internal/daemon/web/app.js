@@ -96,6 +96,19 @@ function render(agents) {
   $("summary").textContent = `${n} of ${agents.length} running`;
 }
 
+function renderHosts(hosts) {
+  $("others").hidden = hosts.length === 0;
+  $("hosts").replaceChildren(
+    ...hosts.map((h) => {
+      const li = document.createElement("li");
+      const state = document.createElement("span");
+      li.append(h.name, state);
+      state.textContent = h.status + (h.degraded ? ", low on disk" : "");
+      return li;
+    }),
+  );
+}
+
 const gb = (mb) => Math.round((mb / 1024) * 10) / 10;
 
 async function refresh() {
@@ -103,11 +116,12 @@ async function refresh() {
   const mine = ++epoch;
   try {
     if (!host) host = await call("GET", "/v1/host");
-    const agents = await call("GET", "/v1/agents");
+    const [agents, hosts] = await Promise.all([call("GET", "/v1/agents"), call("GET", "/v1/hosts")]);
     if (mine !== epoch) return;
     $("host").textContent = host.name;
     document.title = `${host.name} · agentctl`;
     render(agents);
+    renderHosts(hosts.filter((h) => !h.self));
     $("banner").hidden = true;
     $("login").hidden = true;
     $("app").hidden = false;

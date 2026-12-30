@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 const (
@@ -66,6 +67,19 @@ type WebStatus struct {
 	On          bool     `json:"on"`
 	URLs        []string `json:"urls,omitempty"`
 	Fingerprint string   `json:"fingerprint,omitempty"` // of the root certificate
+}
+
+// Host is this host or one heard on the network. Until hosts are linked, all of
+// it is only what the other host claims.
+type Host struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Address  string    `json:"address"`
+	Port     int       `json:"port"` // HTTPS port, 0 if it has none
+	Self     bool      `json:"self"`
+	Status   string    `json:"status"`
+	Degraded bool      `json:"degraded"` // low on disk
+	LastSeen time.Time `json:"last_seen"`
 }
 
 type HostInfo struct {

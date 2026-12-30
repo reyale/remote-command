@@ -40,6 +40,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl web                    show the website's addresses
   agentctl web password           set its password, which turns it on
   agentctl web off
+  agentctl hosts                  machines running agentctl on this network
   agentctl daemon install | run
 `
 
@@ -69,6 +70,8 @@ func run(args []string) error {
 		return list(c)
 	case "daemon":
 		return daemonCmd(home, rest)
+	case "hosts":
+		return hosts(c)
 	case "web":
 		return web(c, rest)
 	case "image":
@@ -366,6 +369,26 @@ func set(c *api.Client, name string, args []string) error {
 	}
 	fmt.Println(name, "updated")
 	return nil
+}
+
+func hosts(c *api.Client) error {
+	var hs []api.Host
+	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(w, "NAME\tADDRESS\tSTATUS\tLAST SEEN")
+	for _, h := range hs {
+		status, seen := h.Status, "now"
+		if h.Degraded {
+			status += ", low on disk"
+		}
+		if ago := time.Since(h.LastSeen).Round(time.Second); ago > 15*time.Second {
+			seen = ago.String() + " ago"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.Name, h.Address, status, seen)
+	}
+	return w.Flush()
 }
 
 func web(c *api.Client, args []string) error {

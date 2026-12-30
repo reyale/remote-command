@@ -66,6 +66,12 @@ func Run(ctx context.Context, cfg Config) error {
 		log.Printf("the website did not start: %v", err)
 	}
 	defer d.web.stop()
+	announcing := make(chan struct{})
+	go func() {
+		defer close(announcing)
+		d.found.run(ctx)
+	}()
+	defer func() { <-announcing }() // so the goodbye goes out
 	go func() {
 		<-ctx.Done()
 		stop, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -137,6 +143,9 @@ func (d *Daemon) Handler() http.Handler {
 	m.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.List(r.Context())
 		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/hosts", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.found.Hosts(time.Now()), nil)
 	})
 	m.HandleFunc("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
 		q, err := decode[api.AddRequest](r)
