@@ -5,7 +5,7 @@ survive reboots, resume their conversation, and can be attached to from a
 terminal. Agents signed in with a vendor account can also be used from that
 vendor's phone app.
 
-This is an early version that manages one host.
+This is an early version.
 
 ## Install
 
@@ -55,13 +55,36 @@ certificate, which the sign-in page links to. Compare its fingerprint with
 
 ## Other hosts
 
-`agentctl hosts` lists the machines running agentctl on your local network.
-Hosts cannot be linked or control each other yet.
+`agentctl hosts` lists the machines running agentctl on your local network. To
+link two of them:
 
-Each daemon announces its name, HTTPS port and status every five seconds by UDP
-multicast to 239.255.71.67, port 7444. If a firewall is on, allow that port from
-the local network. To turn this off, set `AGENTCTL_DISCOVERY=off` for the
-daemon.
+```
+agentctl hosts link            # on one: prints a code, good for 15 minutes
+agentctl hosts join CODE       # on the other
+```
+
+Then `agentctl ls` and the website show the agents of both, and commands take
+`HOST/NAME`:
+
+```
+agentctl off robo/blog
+agentctl attach robo/blog      # attach, add and setup go over your ssh login
+```
+
+- Commands, limits, logs and the website password go directly between the two
+  hosts over HTTPS. Both sides prove that they hold the shared key.
+- **Linked hosts fully control each other's agents**, and any of them can link
+  more hosts.
+- `agentctl hosts leave` unlinks the host it runs on. To shut out a machine that
+  was lost or taken over, run `agentctl hosts new-key` on one host and link the
+  others to it again. Phones then need the new root certificate.
+
+Each daemon announces its name, HTTPS port and disk state every five seconds by
+UDP multicast to 239.255.71.67, port 7444. Linked hosts also announce the names
+and states of their agents. **These messages are not encrypted or signed**, so
+others on the network can read or fake them; they are only used for display. If
+a firewall is on, allow UDP 7444 and TCP 7443 from the local network. To turn
+announcements off, set `AGENTCTL_DISCOVERY=off` for the daemon.
 
 ## How it works
 

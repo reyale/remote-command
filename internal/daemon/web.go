@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -41,20 +42,26 @@ const (
 //go:embed web
 var webFiles embed.FS
 
+// webPassword is shared by linked hosts. The higher version wins.
+type webPassword struct {
+	Salt    []byte `json:"salt"`
+	Hash    []byte `json:"hash"` // empty when the site is off
+	Rounds  int    `json:"rounds"`
+	Version int64  `json:"version"`
+}
+
 // webState is saved to disk. It holds only hashes of the password and sessions.
 type webState struct {
-	Salt     []byte               `json:"salt"`
-	Hash     []byte               `json:"hash"`
-	Rounds   int                  `json:"rounds"`
+	webPassword
 	Sessions map[string]time.Time `json:"sessions"` // token hash to expiry
 }
 
-// website is the optional HTTPS site. It is off until a password is set.
+// website is the HTTPS server, for browsers once a password is set and for
+// other hosts once this one is linked.
 type website struct {
 	d    *Daemon
 	addr string
 	path string
-	ca   *authority
 
 	mu       sync.Mutex
 	state    webState
@@ -87,19 +94,15 @@ func (w *website) save() error { // the caller holds mu
 	return writeFile(w.path, b)
 }
 
-// start serves the site if it has a password and is not already up.
+// start opens the HTTPS port if anything needs it and it is not open yet.
 func (w *website) start() error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.srv != nil || len(w.state.Hash) == 0 {
+	if w.srv != nil || (len(w.state.Hash) == 0 && !w.d.links.active()) {
 		return nil
 	}
-	if w.ca == nil {
-		ca, err := openAuthority(w.d.cfg.Home, w.d.host)
-		if err != nil {
-			return err
-		}
-		w.ca = ca
+	if _, err := w.d.links.authority(); err != nil {
+		return err
 	}
 	l, err := net.Listen("tcp", w.addr)
 	if err != nil {
@@ -108,7 +111,7 @@ func (w *website) start() error {
 	w.port = l.Addr().(*net.TCPAddr).Port
 	w.srv = &http.Server{
 		Handler:           w.handler(),
-		TLSConfig:         &tls.Config{GetCertificate: w.ca.certificate, MinVersion: tls.VersionTLS12},
+		TLSConfig:         &tls.Config{GetCertificate: w.d.links.certificate, GetConfigForClient: w.d.links.serverConfig, MinVersion: tls.VersionTLS12},
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      2 * time.Minute, // stopping an agent can take a while
@@ -120,8 +123,55 @@ func (w *website) start() error {
 			log.Printf("website: %v", err)
 		}
 	}(w.srv)
-	log.Printf("website ready on port %d", w.port)
+	log.Printf("HTTPS ready on port %d", w.port)
 	return nil
+}
+
+// settle opens or closes the port to match what is needed now.
+func (w *website) settle() error {
+	w.mu.Lock()
+	needed := len(w.state.Hash) > 0 || w.d.links.active()
+	w.mu.Unlock()
+	if needed {
+		return w.start()
+	}
+	w.stop()
+	return nil
+}
+
+func (w *website) password() webPassword {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.state.webPassword
+}
+
+// adopt takes over a linked host's password if it is newer than ours. A host
+// that is just joining always takes over the one it finds.
+func (w *website) adopt(p webPassword, joining bool) error {
+	if p.Version < 0 || len(p.Salt) > 64 || (len(p.Hash) != 0 && len(p.Hash) != 32) || p.Rounds < 0 || p.Rounds > 10*hashRounds {
+		return errors.New("a linked host sent a damaged password record")
+	}
+	w.mu.Lock()
+	cur := w.state.webPassword
+	newer := p.Version > cur.Version || (p.Version == cur.Version && bytes.Compare(p.Hash, cur.Hash) > 0)
+	if joining {
+		newer = p.Version > 0 || len(p.Hash) > 0
+	}
+	if !newer {
+		w.mu.Unlock()
+		return nil
+	}
+	old := w.state
+	w.state = webState{webPassword: p, Sessions: map[string]time.Time{}}
+	err := w.save()
+	if err != nil {
+		w.state = old
+	}
+	w.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return w.settle()
 }
 
 func (w *website) stop() {
@@ -172,7 +222,7 @@ func (w *website) SetPassword(pw string) error {
 	}
 	w.mu.Lock()
 	old := w.state
-	w.state = webState{Salt: salt, Hash: h, Rounds: hashRounds, Sessions: map[string]time.Time{}}
+	w.state = webState{webPassword: webPassword{salt, h, hashRounds, old.Version + 1}, Sessions: map[string]time.Time{}}
 	if err = w.save(); err != nil {
 		w.state = old
 	}
@@ -180,17 +230,25 @@ func (w *website) SetPassword(pw string) error {
 	if err != nil {
 		return err
 	}
+	w.d.links.poke()
 	return w.start()
 }
 
-// Off stops the site and forgets the password.
+// Off stops the site here and on linked hosts, and forgets the password.
 func (w *website) Off() error {
 	w.mu.Lock()
-	w.state = webState{}
+	old := w.state
+	w.state = webState{webPassword: webPassword{Version: old.Version + 1}, Sessions: map[string]time.Time{}}
 	err := w.save()
+	if err != nil {
+		w.state = old
+	}
 	w.mu.Unlock()
-	w.stop()
-	return err
+	if err != nil {
+		return err
+	}
+	w.d.links.poke()
+	return w.settle()
 }
 
 // httpsPort is 0 while the site is off.
@@ -203,14 +261,34 @@ func (w *website) httpsPort() int {
 	return w.port
 }
 
+// reachable lists the IPv4 addresses other hosts can use for this one.
+func (w *website) reachable() []net.IP {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if host, _, err := net.SplitHostPort(w.addr); err == nil {
+		if ip := net.ParseIP(host); ip != nil && ip.To4() != nil && !ip.IsUnspecified() {
+			return []net.IP{ip}
+		}
+	}
+	var out []net.IP
+	for _, ip := range hostIPs() {
+		if ip.To4() != nil && !ip.IsLoopback() {
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
 func (w *website) Status() api.WebStatus {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	s := api.WebStatus{On: w.srv != nil}
+	s := api.WebStatus{On: w.srv != nil && len(w.state.Hash) > 0}
 	if !s.On {
 		return s
 	}
-	s.Fingerprint = w.ca.fingerprint()
+	if ca, err := w.d.links.authority(); err == nil {
+		s.Fingerprint = ca.fingerprint()
+	}
 	port := ""
 	if w.port != 443 {
 		port = ":" + strconv.Itoa(w.port)
@@ -327,10 +405,15 @@ var webCalls = []string{
 	"POST /v1/agents/{name}/restart",
 	"PUT /v1/agents/{name}/limits",
 	"GET /v1/agents/{name}/logs",
+	"GET /v1/all",
+	"PUT /v1/hosts/{host}/agents/{name}/state",
+	"POST /v1/hosts/{host}/agents/{name}/restart",
+	"PUT /v1/hosts/{host}/agents/{name}/limits",
+	"GET /v1/hosts/{host}/agents/{name}/logs",
 }
 
 func (w *website) handler() http.Handler {
-	calls := w.d.Handler()
+	calls := w.d.clusterHandler()
 	m := http.NewServeMux()
 	private := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -352,7 +435,9 @@ func (w *website) handler() http.Handler {
 	m.HandleFunc("GET /agentctl-root.crt", func(rw http.ResponseWriter, r *http.Request) {
 		rw.Header().Set("Content-Type", "application/x-x509-ca-cert")
 		rw.Header().Set("Content-Disposition", `attachment; filename="agentctl-root.crt"`)
-		pem.Encode(rw, &pem.Block{Type: "CERTIFICATE", Bytes: w.ca.cert.Raw})
+		if ca, err := w.d.links.authority(); err == nil {
+			pem.Encode(rw, &pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
+		}
 	})
 	files, err := fs.Sub(webFiles, "web")
 	if err != nil {
@@ -361,7 +446,21 @@ func (w *website) handler() http.Handler {
 	m.Handle("GET /", http.FileServerFS(files))
 
 	guarded := http.NewCrossOriginProtection().Handler(m)
+	peers := w.d.links.peerHandler()
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		// Only connections that asked for a linked host have verified chains.
+		if len(r.TLS.VerifiedChains) > 0 {
+			peers.ServeHTTP(rw, r)
+			return
+		}
+		if r.Method == "POST" && r.URL.Path == joinPath {
+			w.d.links.admit(rw, r)
+			return
+		}
+		if len(w.password().Hash) == 0 {
+			status(rw, http.StatusNotFound, errors.New("The website is off."))
+			return
+		}
 		h := rw.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")

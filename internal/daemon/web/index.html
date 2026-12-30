@@ -30,8 +30,7 @@
   </header>
   <p id="banner" class="error" role="alert" hidden></p>
   <main>
-    <ul id="agents"></ul>
-    <p id="empty" hidden>No agents yet. Add one on this host with <code>agentctl add</code>.</p>
+    <div id="groups"></div>
     <section id="others" hidden>
       <h2>Other hosts on this network</h2>
       <ul id="hosts"></ul>
@@ -39,10 +38,18 @@
   </main>
 </div>
 
+<template id="group">
+  <section class="group">
+    <div class="top"><h2></h2><span class="state"><i></i><span></span></span></div>
+    <ul class="agents"></ul>
+    <p class="empty" hidden>No agents yet. Add one on this host with <code>agentctl add</code>.</p>
+  </section>
+</template>
+
 <template id="agent">
   <li class="agent">
     <div class="top">
-      <h2></h2>
+      <h3></h3>
       <span class="state"><i></i><span></span></span>
     </div>
     <p class="facts"></p>

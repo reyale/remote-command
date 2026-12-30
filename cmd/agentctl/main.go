@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,7 +42,15 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl web password           set its password, which turns it on
   agentctl web off
   agentctl hosts                  machines running agentctl on this network
+  agentctl hosts link             print a code that lets another host join
+  agentctl hosts join CODE        run on the other host
+  agentctl hosts leave            unlink this host
+  agentctl hosts forget NAME      take a host that is gone off the list
+  agentctl hosts new-key          shut out all other hosts; link them again after
   agentctl daemon install | run
+
+An agent on a linked host is HOST/NAME, as in: agentctl off robo/blog
+On another host, add, setup and attach go over ssh, and paths are on that host.
 `
 
 func main() {
@@ -71,7 +80,7 @@ func run(args []string) error {
 	case "daemon":
 		return daemonCmd(home, rest)
 	case "hosts":
-		return hosts(c)
+		return hosts(c, rest)
 	case "web":
 		return web(c, rest)
 	case "image":
@@ -94,11 +103,55 @@ func run(args []string) error {
 	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 		return fmt.Errorf("usage: agentctl %s NAME", cmd)
 	}
-	if strings.Contains(rest[0], "/") {
-		return errors.New("managing agents on other hosts is not built yet")
+	name := rest[0]
+	if host, n, ok := strings.Cut(name, "/"); ok {
+		self, err := isSelf(c, host)
+		if err != nil {
+			return err
+		}
+		if self {
+			name = n
+		} else if cmd == "add" || cmd == "setup" || cmd == "attach" {
+			return overSSH(host, append([]string{cmd, n}, rest[1:]...))
+		}
 	}
-	return f(c, rest[0], rest[1:])
+	return f(c, name, rest[1:])
 }
+
+func isSelf(c *api.Client, host string) (bool, error) {
+	var hs []api.Host
+	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+		return false, err
+	}
+	for _, h := range hs {
+		if h.Name == host && (h.Self || h.Linked) {
+			return h.Self, nil
+		}
+	}
+	return false, fmt.Errorf("no linked host called %q; see agentctl hosts", host)
+}
+
+// overSSH runs a command that needs a terminal on another host. The owner's own
+// ssh login is used, and nothing the other host sent is run here.
+func overSSH(host string, args []string) error {
+	path, err := exec.LookPath("ssh")
+	if err != nil {
+		return err
+	}
+	// Programs in these folders are often not found over ssh.
+	remote := `PATH="$HOME/.local/bin:$HOME/go/bin:$PATH" exec agentctl`
+	for _, a := range args {
+		remote += " " + quote(a)
+	}
+	argv := []string{"ssh"}
+	if interactive() {
+		argv = append(argv, "-t")
+	}
+	return syscall.Exec(path, append(argv, "--", host, remote), os.Environ())
+}
+
+// quote makes s a single word for the shell.
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 func change(method, sub string, body any, done string) func(*api.Client, string, []string) error {
 	return func(c *api.Client, name string, rest []string) error {
@@ -114,10 +167,40 @@ func change(method, sub string, body any, done string) func(*api.Client, string,
 }
 
 func list(c *api.Client) error {
-	var as []api.Agent
-	if err := c.Do("GET", "/v1/agents", nil, &as); err != nil {
+	var hs []api.HostAgents
+	if err := c.Do("GET", "/v1/all", nil, &hs); err != nil {
 		return err
 	}
+	var as []api.Agent
+	var notes []string
+	for _, h := range hs {
+		switch {
+		case h.Error != "" && h.Self:
+			return errors.New(h.Error)
+		case h.Error != "":
+			notes = append(notes, h.Name+": "+h.Error)
+		case !h.Self && h.Status != "online":
+			s := h.Name + " is " + h.Status
+			if len(h.Agents) > 0 {
+				s += "; its agents are shown as last known"
+			}
+			notes = append(notes, s)
+		}
+		for _, a := range h.Agents {
+			if !h.Self {
+				a.Name = h.Name + "/" + a.Name
+				if h.Status != "online" {
+					a.State += "?"
+				}
+			}
+			as = append(as, a)
+		}
+	}
+	defer func() {
+		for _, n := range notes {
+			fmt.Println(n)
+		}
+	}()
 	if len(as) == 0 {
 		fmt.Println("No agents yet. Add one with: agentctl add NAME --type claude --repo PATH")
 		return nil
@@ -371,7 +454,10 @@ func set(c *api.Client, name string, args []string) error {
 	return nil
 }
 
-func hosts(c *api.Client) error {
+func hosts(c *api.Client, args []string) error {
+	if len(args) > 0 {
+		return hostCmd(c, args)
+	}
 	var hs []api.Host
 	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
 		return err
@@ -383,12 +469,50 @@ func hosts(c *api.Client) error {
 		if h.Degraded {
 			status += ", low on disk"
 		}
-		if ago := time.Since(h.LastSeen).Round(time.Second); ago > 15*time.Second {
+		if h.LastSeen.IsZero() {
+			seen = "-"
+		} else if ago := time.Since(h.LastSeen).Round(time.Second); ago > 15*time.Second {
 			seen = ago.String() + " ago"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.Name, h.Address, status, seen)
 	}
 	return w.Flush()
+}
+
+func hostCmd(c *api.Client, args []string) error {
+	switch {
+	case len(args) == 1 && args[0] == "link":
+		var k api.LinkCode
+		if err := c.Do("POST", "/v1/link", nil, &k); err != nil {
+			return err
+		}
+		fmt.Printf("On the other host, within %d minutes, run:\n\n  agentctl hosts join %s\n\n", int(time.Until(k.Expires).Round(time.Minute).Minutes()), k.Code)
+		fmt.Println("The code works once. Linked hosts fully control each other's agents.")
+	case len(args) == 2 && args[0] == "join":
+		var name string
+		if err := c.Do("POST", "/v1/join", api.JoinRequest{Code: args[1]}, &name); err != nil {
+			return err
+		}
+		fmt.Println("Linked with", name)
+	case len(args) == 1 && args[0] == "leave":
+		if err := c.Do("POST", "/v1/leave", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("This host is no longer linked. Its agents keep running.")
+	case len(args) == 2 && args[0] == "forget":
+		if err := c.Do("DELETE", "/v1/hosts/"+url.PathEscape(args[1]), nil, nil); err != nil {
+			return err
+		}
+		fmt.Println(args[1], "is off the list. It still has the key; to shut it out, run: agentctl hosts new-key")
+	case len(args) == 1 && args[0] == "new-key":
+		if err := c.Do("POST", "/v1/new-key", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("All other hosts are shut out. To link one again, run agentctl hosts leave on it, then join it with a new code.")
+	default:
+		return errors.New("usage: agentctl hosts [link | join CODE | leave | forget NAME | new-key]")
+	}
+	return nil
 }
 
 func web(c *api.Client, args []string) error {

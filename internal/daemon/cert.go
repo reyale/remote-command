@@ -58,16 +58,20 @@ func serial() *big.Int {
 type authority struct {
 	cert *x509.Certificate
 	key  *ecdsa.PrivateKey
+	pem  []byte
 	host string
+	id   string // host ID, which other hosts check
 
 	mu   sync.Mutex
 	leaf *tls.Certificate
 	ips  []net.IP
 }
 
+func rootPath(home string) string { return filepath.Join(home, "ca.pem") }
+
 // openAuthority loads the root certificate, creating it the first time.
-func openAuthority(home, host string) (*authority, error) {
-	path := filepath.Join(home, "ca.pem") // certificate and key together, so they cannot get out of step
+func openAuthority(home, host, id string) (*authority, error) {
+	path := rootPath(home) // certificate and key together, so they cannot get out of step
 	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if b, err = newRoot(host); err == nil {
@@ -77,10 +81,18 @@ func openAuthority(home, host string) (*authority, error) {
 	if err != nil {
 		return nil, err
 	}
+	a, err := parseAuthority(b, host, id)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return a, nil
+}
+
+func parseAuthority(b []byte, host, id string) (*authority, error) {
 	cb, rest := pem.Decode(b)
 	kb, _ := pem.Decode(rest)
 	if cb == nil || kb == nil {
-		return nil, fmt.Errorf("%s is damaged", path)
+		return nil, errors.New("the root certificate is damaged")
 	}
 	cert, err := x509.ParseCertificate(cb.Bytes)
 	if err != nil {
@@ -90,7 +102,10 @@ func openAuthority(home, host string) (*authority, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &authority{cert: cert, key: key, host: host}, nil
+	if !key.PublicKey.Equal(cert.PublicKey) || !cert.IsCA {
+		return nil, errors.New("the root certificate does not match its key")
+	}
+	return &authority{cert: cert, key: key, pem: b, host: host, id: id}, nil
 }
 
 func newRoot(host string) ([]byte, error) {
@@ -166,12 +181,16 @@ func (a *authority) certificate(*tls.ClientHelloInfo) (*tls.Certificate, error) 
 	if err != nil {
 		return nil, err
 	}
+	names := []string{a.id + peerDomain, a.host + ".local", "localhost"}
+	if slices.Contains(a.cert.PermittedDNSDomains, a.host) { // only the host that made the root
+		names = append(names, a.host)
+	}
 	now := time.Now()
 	t := &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: a.host},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(0, 0, 90),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames: []string{a.host, a.host + ".local", "localhost"}, IPAddresses: ips,
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		DNSNames: names, IPAddresses: ips,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, t, a.cert, &key.PublicKey, a.key)
 	if err != nil {

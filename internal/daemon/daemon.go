@@ -70,6 +70,7 @@ type Daemon struct {
 	hostCPUs int
 	web      *website
 	found    *discovery
+	links    *links
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -103,6 +104,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if d.found, err = openDiscovery(d); err != nil {
 		return nil, fmt.Errorf("setting up discovery: %w", err)
+	}
+	if d.links, err = openLinks(d); err != nil {
+		return nil, fmt.Errorf("reading the linked hosts: %w", err)
 	}
 	return d, nil
 }

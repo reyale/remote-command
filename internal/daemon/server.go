@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -69,7 +70,10 @@ func Run(ctx context.Context, cfg Config) error {
 	announcing := make(chan struct{})
 	go func() {
 		defer close(announcing)
-		d.found.run(ctx)
+		var both sync.WaitGroup
+		both.Go(func() { d.found.run(ctx) })
+		both.Go(func() { d.links.run(ctx) })
+		both.Wait()
 	}()
 	defer func() { <-announcing }() // so the goodbye goes out
 	go func() {
@@ -116,7 +120,28 @@ func decode[T any](r *http.Request) (T, error) {
 // localHandler is what the Unix socket serves: the API plus website settings.
 func (d *Daemon) localHandler() http.Handler {
 	m := http.NewServeMux()
-	m.Handle("/", d.Handler())
+	m.Handle("/", d.clusterHandler())
+	m.HandleFunc("POST /v1/link", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.links.code()
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/join", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.JoinRequest](r)
+		name := ""
+		if err == nil {
+			name, err = d.links.join(r.Context(), q.Code)
+		}
+		reply(w, name, err)
+	})
+	m.HandleFunc("POST /v1/leave", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.links.leave(context.WithoutCancel(r.Context())))
+	})
+	m.HandleFunc("POST /v1/new-key", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.links.newKey())
+	})
+	m.HandleFunc("DELETE /v1/hosts/{host}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.links.forget(r.PathValue("host")))
+	})
 	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.web.Status(), nil)
 	})
@@ -133,7 +158,7 @@ func (d *Daemon) localHandler() http.Handler {
 	return m
 }
 
-// Handler is the REST API. Changes run to completion even if the client goes
+// Handler is the REST API for this host's own agents. Changes run to completion even if the client goes
 // away, so pressing Ctrl-C cannot leave an agent half changed.
 func (d *Daemon) Handler() http.Handler {
 	m := http.NewServeMux()
@@ -143,9 +168,6 @@ func (d *Daemon) Handler() http.Handler {
 	m.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.List(r.Context())
 		reply(w, v, err)
-	})
-	m.HandleFunc("GET /v1/hosts", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, d.found.Hosts(time.Now()), nil)
 	})
 	m.HandleFunc("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
 		q, err := decode[api.AddRequest](r)
@@ -200,5 +222,10 @@ func (d *Daemon) Handler() http.Handler {
 	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, badf("no such API call: %s %s", r.Method, fmt.Sprintf("%.100s", r.URL.Path)))
 	})
-	return m
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.ServeHTTP(w, r)
+		if r.Method != "GET" {
+			d.found.poke()
+		}
+	})
 }

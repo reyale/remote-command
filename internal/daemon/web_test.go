@@ -30,12 +30,21 @@ func site(t *testing.T) (*website, string, func() *http.Client) {
 	}
 	t.Cleanup(d.web.stop)
 	roots := x509.NewCertPool()
-	roots.AddCert(d.web.ca.cert)
+	roots.AddCert(root(t, d).cert)
 	client := func() *http.Client {
 		jar, _ := cookiejar.New(nil)
 		return &http.Client{Jar: jar, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
 	}
 	return d.web, "https://127.0.0.1:" + cpuArg(float64(d.web.port)), client
+}
+
+func root(t *testing.T, d *Daemon) *authority {
+	t.Helper()
+	a, err := d.links.authority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
 }
 
 func send(t *testing.T, c *http.Client, method, url, body string, headers ...string) (int, string) {
@@ -66,7 +75,7 @@ func TestWebNeedsSignIn(t *testing.T) {
 	_, url, client := site(t)
 	c := client()
 	for _, x := range [][2]string{
-		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
+		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
 		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 401 {
@@ -95,6 +104,8 @@ func TestWebHidesOwnerOnlyCalls(t *testing.T) {
 	for _, x := range [][2]string{
 		{"POST", "/v1/agents"}, {"DELETE", "/v1/agents/a"}, {"GET", "/v1/agents/a/setup?auth=apikey"},
 		{"PUT", "/v1/agents/a/auth"}, {"GET", "/v1/agents/a/attach"}, {"PUT", "/v1/web/password"}, {"DELETE", "/v1/web"},
+		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/hosts/magus"},
+		{"DELETE", "/v1/hosts/magus/agents/a"}, {"POST", "/v1/peer/check"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 404 && code != 405 {
 			t.Errorf("%s %s is reachable from the website: %d", x[0], x[1], code)
@@ -180,7 +191,8 @@ func TestWebOff(t *testing.T) {
 func TestRootCannotVouchForOtherSites(t *testing.T) {
 	w, _, _ := site(t)
 	roots := x509.NewCertPool()
-	roots.AddCert(w.ca.cert)
+	ca := root(t, w.d)
+	roots.AddCert(ca.cert)
 	check := func(name string, ip net.IP) error {
 		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		c := &x509.Certificate{SerialNumber: serial(), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
@@ -190,7 +202,7 @@ func TestRootCannotVouchForOtherSites(t *testing.T) {
 		} else {
 			c.DNSNames = []string{name}
 		}
-		der, err := x509.CreateCertificate(rand.Reader, c, w.ca.cert, &key.PublicKey, w.ca.key)
+		der, err := x509.CreateCertificate(rand.Reader, c, ca.cert, &key.PublicKey, ca.key)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -35,6 +35,7 @@ const (
 	beatVersion  = 1
 	typeBeat     = 1
 	typeGoodbye  = 2
+	typeStatus   = 3
 	statusOK     = 0
 	statusPoorly = 1
 )
@@ -119,12 +120,14 @@ type discovery struct {
 	id    hostID
 	group *net.UDPAddr // nil when discovery is off
 
+	changed chan struct{}
+
 	mu    sync.Mutex
 	hosts map[hostID]heard
 }
 
 func openDiscovery(d *Daemon) (*discovery, error) {
-	s := &discovery{d: d, hosts: map[hostID]heard{}}
+	s := &discovery{d: d, hosts: map[hostID]heard{}, changed: make(chan struct{}, 1)}
 	if d.cfg.Discovery != "off" {
 		a, err := net.ResolveUDPAddr("udp4", d.cfg.Discovery)
 		if err != nil {
@@ -152,6 +155,9 @@ func (s *discovery) hear(b beat, ip net.IP, now time.Time) {
 		}
 	}
 	old, known := s.hosts[b.ID]
+	if b.Type == typeGoodbye || !known || old.gone || old.Port != b.Port || now.Sub(old.last) > quietAfter {
+		s.d.links.poke() // it came, went or moved
+	}
 	if b.Type == typeGoodbye {
 		if known {
 			old.gone = true
@@ -165,15 +171,52 @@ func (s *discovery) hear(b beat, ip net.IP, now time.Time) {
 	s.hosts[b.ID] = heard{beat: b, ip: ip, last: now}
 }
 
-// Hosts lists this host first, then the ones heard on the network.
+// get returns the last message heard from a host.
+func (s *discovery) get(id string) (h heard, fresh bool) {
+	raw, err := hex.DecodeString(id)
+	if err != nil || len(raw) != len(hostID{}) {
+		return heard{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hosts[hostID(raw)]
+	return h, ok && !h.gone && time.Since(h.last) <= quietAfter
+}
+
+// nearby lists hosts that can be heard now and have an HTTPS port.
+func (s *discovery) nearby() []linkedHost {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []linkedHost
+	for _, h := range s.hosts {
+		if !h.gone && h.Port != 0 && time.Since(h.last) <= quietAfter {
+			out = append(out, linkedHost{ID: hex.EncodeToString(h.ID[:]), Name: h.Name, Addr: h.ip.String(), Port: int(h.Port)})
+		}
+	}
+	return out
+}
+
+// Hosts lists this host first, then linked ones, then others on the network.
 func (s *discovery) Hosts(now time.Time) []api.Host {
+	linked := s.d.links.hosts()
+	names := map[string]bool{s.d.host: true}
+	ids := map[string]bool{}
+	for _, h := range linked {
+		names[h.Name], ids[h.ID] = true, true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []api.Host
 	for _, h := range s.hosts {
+		if ids[hex.EncodeToString(h.ID[:])] {
+			continue
+		}
 		st := "not linked"
 		if h.gone || now.Sub(h.last) > quietAfter {
 			st = "offline"
+			if names[h.Name] {
+				continue // most likely an earlier installation of the same host
+			}
 		}
 		out = append(out, api.Host{ID: hex.EncodeToString(h.ID[:]), Name: h.Name, Address: h.ip.String(),
 			Port: int(h.Port), Status: st, Degraded: h.Status != statusOK, LastSeen: h.last})
@@ -192,7 +235,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 			break
 		}
 	}
-	return append([]api.Host{self}, out...)
+	return append(append([]api.Host{self}, linked...), out...)
 }
 
 // lowDisk reports whether the disk with agentctl's files is nearly full.
@@ -209,16 +252,18 @@ func (s *discovery) run(ctx context.Context) {
 	conns := map[string]*net.UDPConn{} // by interface and address
 	var readers sync.WaitGroup
 	var seq uint32
+	cast := func(p []byte) {
+		for _, c := range conns {
+			c.WriteToUDP(p, s.group) // best effort: the next one is seconds away
+		}
+	}
 	send := func(typ byte) {
 		st := byte(statusOK)
 		if s.d.lowDisk() {
 			st = statusPoorly
 		}
 		seq++
-		p := beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.host}.encode()
-		for _, c := range conns {
-			c.WriteToUDP(p, s.group) // best effort: the next one is seconds away
-		}
+		cast(beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.host}.encode())
 	}
 	last := ""
 	refresh := func() {
@@ -246,11 +291,18 @@ func (s *discovery) run(ctx context.Context) {
 			readers.Go(func() { s.listen(c) })
 		}
 	}
+	// Asking Docker for the agents can be slow, so it must not hold up the beats.
+	reports := make(chan []byte)
+	readers.Go(func() { s.report(ctx, reports) })
 	tick := time.NewTicker(beatEvery)
 	defer tick.Stop()
+	beatNow := true
 	for {
-		refresh()
-		send(typeBeat)
+		if beatNow {
+			refresh()
+			send(typeBeat)
+		}
+		beatNow = false
 		select {
 		case <-ctx.Done():
 			send(typeGoodbye)
@@ -259,13 +311,48 @@ func (s *discovery) run(ctx context.Context) {
 			}
 			readers.Wait()
 			return
+		case p := <-reports:
+			cast(p)
 		case <-tick.C:
+			beatNow = true
 		}
 	}
 }
 
+// report produces this host's agent status regularly and after every change.
+// Only linked hosts use it, so a host that is not linked stays quiet.
+func (s *discovery) report(ctx context.Context, out chan<- []byte) {
+	tick := time.NewTicker(beatEvery)
+	defer tick.Stop()
+	for {
+		if s.d.links.active() {
+			rev := time.Now().UnixNano()
+			if as, err := s.d.List(ctx); err == nil {
+				select {
+				case out <- encodeStatus(s.id, rev, as):
+				case <-ctx.Done():
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-s.changed:
+		}
+	}
+}
+
+// poke makes the status go out now instead of at the next tick.
+func (s *discovery) poke() {
+	select {
+	case s.changed <- struct{}{}:
+	default: // one is already due
+	}
+}
+
 func (s *discovery) listen(c *net.UDPConn) {
-	buf := make([]byte, 2048)
+	buf := make([]byte, 65536)
 	for {
 		n, from, err := c.ReadFromUDP(buf)
 		if errors.Is(err, net.ErrClosed) {
@@ -277,6 +364,8 @@ func (s *discovery) listen(c *net.UDPConn) {
 		}
 		if b, ok := decodeBeat(buf[:n]); ok {
 			s.hear(b, from.IP, time.Now())
+		} else if id, rev, as, ok := decodeStatus(buf[:n]); ok {
+			s.d.links.heardStatus(hex.EncodeToString(id[:]), rev, as)
 		}
 	}
 }

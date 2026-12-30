@@ -1,9 +1,10 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const REFRESH = 3000;
-const cards = new Map(); // agent name -> list item
-const busy = new Map(); // agent name -> what is happening
-const problems = new Map(); // agent name -> last error
+const groups = new Map(); // host ID -> section
+const cards = new Map(); // agent key -> list item
+const busy = new Map(); // agent key -> what is happening
+const problems = new Map(); // agent key -> last error
 let host = null;
 let timer = 0;
 let epoch = 0; // drops replies that were overtaken by a change or sign-out
@@ -22,7 +23,8 @@ async function call(method, path, body) {
   return data;
 }
 
-const agentPath = (name, sub) => `/v1/agents/${encodeURIComponent(name)}/${sub}`;
+const agentPath = (a, sub) => `/v1/hosts/${encodeURIComponent(a.hostID)}/agents/${encodeURIComponent(a.name)}/${sub}`;
+const title = (a) => (a.hostSelf ? a.name : `${a.hostName}/${a.name}`);
 
 function showLogin() {
   epoch++;
@@ -44,56 +46,86 @@ const looks = {
 };
 
 function note(a) {
-  if (problems.has(a.name)) return problems.get(a.name);
+  if (problems.has(a.key)) return problems.get(a.key);
   if (a.state === "failed") return "It kept crashing, so it was stopped. Open Screen to see why, then turn it on again.";
-  if (a.state === "needs setup") return `Finish on this host with: agentctl setup ${a.name}`;
+  if (a.state === "needs setup") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
   return "";
 }
 
-function render(agents) {
-  const names = new Set(agents.map((a) => a.name));
-  for (const [name, el] of cards) {
-    if (!names.has(name)) {
-      el.remove();
-      cards.delete(name);
+// place puts el at position i of its list, moving it only if needed.
+function place(list, el, i) {
+  if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+}
+
+function render(hosts) {
+  const all = hosts.flatMap((h) =>
+    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
+  );
+  const keys = new Set(all.map((a) => a.key));
+  const ids = new Set(hosts.map((h) => h.id));
+  for (const [map, keep] of [[cards, keys], [groups, ids]]) {
+    for (const [k, el] of map) {
+      if (!keep.has(k)) {
+        el.remove();
+        map.delete(k);
+      }
     }
   }
+  hosts.forEach((h, i) => {
+    let g = groups.get(h.id);
+    if (!g) {
+      g = $("group").content.firstElementChild.cloneNode(true);
+      groups.set(h.id, g);
+    }
+    place($("groups"), g, i);
+    const live = h.self || h.status === "online";
+    g.querySelector(".top").hidden = hosts.length === 1 && !h.error;
+    g.querySelector("h2").textContent = h.name;
+    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.status);
+    g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
+    g.querySelector(".agents").classList.toggle("old", !live);
+    g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
+    renderAgents(g.querySelector(".agents"), all.filter((a) => a.hostID === h.id));
+  });
+  const n = all.filter((a) => a.live && a.state === "running").length;
+  $("summary").textContent = `${n} of ${all.length} running`;
+}
+
+function renderAgents(list, agents) {
   agents.forEach((a, i) => {
-    let el = cards.get(a.name);
+    let el = cards.get(a.key);
     if (!el) {
       el = $("agent").content.firstElementChild.cloneNode(true);
       el.querySelector(".power").onclick = () => power(el.agent);
       el.querySelector(".restart").onclick = () => restart(el.agent);
-      el.querySelector(".logs").onclick = () => openScreen(el.agent.name);
+      el.querySelector(".logs").onclick = () => openScreen(el.agent);
       el.querySelector(".limits").onclick = () => openLimits(el.agent);
-      cards.set(a.name, el);
+      cards.set(a.key, el);
     }
-    if ($("agents").children[i] !== el) $("agents").insertBefore(el, $("agents").children[i] || null);
+    place(list, el, i);
     el.agent = a;
-    const doing = busy.get(a.name);
+    const doing = busy.get(a.key);
     const up = ["running", "restarting", "started outside agentctl"].includes(a.state);
     const set = (sel, text) => {
       const n = el.querySelector(sel);
       if (n.textContent !== text) n.textContent = text;
     };
-    set("h2", a.name);
-    set(".state span", doing || a.state);
-    el.querySelector(".state").className = `state ${doing ? "" : looks[a.state] || ""}`;
+    set("h3", a.name);
+    set(".state span", doing || (a.live ? a.state : `was ${a.state}`));
+    el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[a.state] || ""}`;
     const signIn = a.auth === "account" ? "remote control" : a.auth === "apikey" ? "API key, no remote control" : "not signed in";
-    set(".facts", `${a.type} · ${signIn} · ${gb(a.memory_mb)} GB, ${a.cpus} CPUs`);
+    // Limits come a moment after an agent on another host is first heard of.
+    set(".facts", a.memory_mb ? `${a.type} · ${signIn} · ${gb(a.memory_mb)} GB, ${a.cpus} CPUs` : a.type);
     set(".folder", a.dir);
     set(".note", note(a));
     el.querySelector(".note").hidden = !note(a);
-    el.querySelector(".note").classList.toggle("error", problems.has(a.name));
+    el.querySelector(".note").classList.toggle("error", problems.has(a.key));
     set(".power", up ? "Turn off" : "Turn on");
-    el.querySelector(".power").disabled = !!doing || !a.auth;
-    el.querySelector(".restart").disabled = !!doing || !a.on;
-    el.querySelector(".limits").disabled = !!doing;
-    el.querySelector(".logs").disabled = !a.auth;
+    el.querySelector(".power").disabled = !a.live || !!doing || !a.auth;
+    el.querySelector(".restart").disabled = !a.live || !!doing || !a.on;
+    el.querySelector(".limits").disabled = !a.live || !!doing || !a.memory_mb;
+    el.querySelector(".logs").disabled = !a.live || !a.auth;
   });
-  $("empty").hidden = agents.length > 0;
-  const n = agents.filter((a) => a.state === "running").length;
-  $("summary").textContent = `${n} of ${agents.length} running`;
 }
 
 function renderHosts(hosts) {
@@ -116,12 +148,12 @@ async function refresh() {
   const mine = ++epoch;
   try {
     if (!host) host = await call("GET", "/v1/host");
-    const [agents, hosts] = await Promise.all([call("GET", "/v1/agents"), call("GET", "/v1/hosts")]);
+    const [all, hosts] = await Promise.all([call("GET", "/v1/all"), call("GET", "/v1/hosts")]);
     if (mine !== epoch) return;
     $("host").textContent = host.name;
     document.title = `${host.name} · agentctl`;
-    render(agents);
-    renderHosts(hosts.filter((h) => !h.self));
+    render(all);
+    renderHosts(hosts.filter((h) => !h.self && !h.linked));
     $("banner").hidden = true;
     $("login").hidden = true;
     $("app").hidden = false;
@@ -135,13 +167,14 @@ async function refresh() {
   if (!document.hidden) timer = setTimeout(refresh, REFRESH);
 }
 
-async function change(name, doing, method, sub, body) {
+async function change(a, doing, method, sub, body) {
+  const name = a.key;
   if (busy.has(name)) return;
   busy.set(name, doing);
   problems.delete(name);
   refresh();
   try {
-    await call(method, agentPath(name, sub), body);
+    await call(method, agentPath(a, sub), body);
   } catch (e) {
     if (e instanceof SignedOut) {
       busy.delete(name);
@@ -176,23 +209,23 @@ const interrupts = "Anything it is doing now is interrupted. Its conversation is
 
 async function power(a) {
   if (["running", "restarting", "started outside agentctl"].includes(a.state)) {
-    if (await ask(`Turn off ${a.name}?`, interrupts, "Turn off")) change(a.name, "turning off…", "PUT", "state", { state: "off" });
+    if (await ask(`Turn off ${title(a)}?`, interrupts, "Turn off")) change(a, "turning off…", "PUT", "state", { state: "off" });
   } else {
-    change(a.name, "turning on…", "PUT", "state", { state: "on" });
+    change(a, "turning on…", "PUT", "state", { state: "on" });
   }
 }
 
 async function restart(a) {
-  if (await ask(`Restart ${a.name}?`, interrupts, "Restart")) change(a.name, "restarting…", "POST", "restart");
+  if (await ask(`Restart ${title(a)}?`, interrupts, "Restart")) change(a, "restarting…", "POST", "restart");
 }
 
 let limitsFor = null;
 function openLimits(a) {
   limitsFor = a;
-  $("limits-title").textContent = `Limits for ${a.name}`;
+  $("limits-title").textContent = `Limits for ${title(a)}`;
   $("memory").value = gb(a.memory_mb);
   $("cpus").value = a.cpus;
-  $("limits-hint").textContent = `This host has ${gb(host.memory_mb)} GB and ${host.cpus} CPUs. Changes apply at once, without a restart.`;
+  $("limits-hint").textContent = `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. Changes apply at once, without a restart.`;
   $("limits-error").textContent = "";
   $("limits").showModal();
 }
@@ -204,7 +237,7 @@ $("limits-form").onsubmit = async (e) => {
   if (+$("memory").value !== gb(limitsFor.memory_mb)) body.memory_mb = Math.round(+$("memory").value * 1024);
   if (+$("cpus").value !== limitsFor.cpus) body.cpus = +$("cpus").value;
   try {
-    if (Object.keys(body).length) await call("PUT", agentPath(limitsFor.name, "limits"), body);
+    if (Object.keys(body).length) await call("PUT", agentPath(limitsFor, "limits"), body);
     $("limits").close();
     refresh();
   } catch (err) {
@@ -214,7 +247,8 @@ $("limits-form").onsubmit = async (e) => {
 };
 
 let screenTimer = 0;
-async function openScreen(name) {
+async function openScreen(a) {
+  const name = title(a);
   const box = $("screen-text");
   $("screen-title").textContent = name;
   box.textContent = "Loading…";
@@ -223,7 +257,7 @@ async function openScreen(name) {
   const load = async () => {
     let text;
     try {
-      text = await call("GET", agentPath(name, "logs"));
+      text = await call("GET", agentPath(a, "logs"));
     } catch (e) {
       if (e instanceof SignedOut) return showLogin();
       text = e.message;

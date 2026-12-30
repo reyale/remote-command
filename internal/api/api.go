@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -77,9 +78,31 @@ type Host struct {
 	Address  string    `json:"address"`
 	Port     int       `json:"port"` // HTTPS port, 0 if it has none
 	Self     bool      `json:"self"`
+	Linked   bool      `json:"linked"`
 	Status   string    `json:"status"`
 	Degraded bool      `json:"degraded"` // low on disk
 	LastSeen time.Time `json:"last_seen"`
+}
+
+// HostAgents is a host with its agents. For a linked host that cannot be reached
+// they are the last ones known.
+type HostAgents struct {
+	Host
+	MemoryMB int64     `json:"memory_mb"`
+	CPUs     int       `json:"cpus"`
+	Agents   []Agent   `json:"agents"`
+	Updated  time.Time `json:"updated"`
+	Error    string    `json:"error,omitempty"`
+}
+
+// LinkCode lets one more host join.
+type LinkCode struct {
+	Code    string    `json:"code"`
+	Expires time.Time `json:"expires"`
+}
+
+type JoinRequest struct {
+	Code string `json:"code"`
 }
 
 type HostInfo struct {
@@ -122,9 +145,13 @@ func NewClient(socket string) *Client {
 	}}}
 }
 
-// AgentPath builds an API path for one agent.
+// AgentPath builds an API path for one agent, given as "name" or "host/name".
 func AgentPath(name, sub string) string {
-	p := "/v1/agents/" + url.PathEscape(name)
+	p := "/v1/agents/"
+	if host, n, ok := strings.Cut(name, "/"); ok {
+		p, name = "/v1/hosts/"+url.PathEscape(host)+p[3:], n
+	}
+	p += url.PathEscape(name)
 	if sub != "" {
 		p += "/" + sub
 	}
