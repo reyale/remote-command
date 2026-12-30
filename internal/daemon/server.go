@@ -1,0 +1,170 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/reyale/remote-command/internal/api"
+)
+
+// Run serves the API on a Unix socket until ctx ends. Agents keep running.
+func Run(ctx context.Context, cfg Config) error {
+	if err := os.MkdirAll(cfg.Home, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(cfg.Home, 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(cfg.Home, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errRunning
+	}
+	d, err := New(cfg)
+	if err != nil {
+		return err
+	}
+	// The lock is ours, so a leftover socket belongs to a dead daemon.
+	sock := api.Socket(cfg.Home)
+	if err := os.Remove(sock); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		// Docker may still be starting after a boot, so keep trying.
+		for d.reconcile(ctx) != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		}
+		d.watch(ctx)
+	}()
+	go func() {
+		<-ctx.Done()
+		stop, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		srv.Shutdown(stop)
+	}()
+	log.Printf("agentctl daemon ready on %s", sock)
+	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func reply(w http.ResponseWriter, v any, err error) {
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		code := http.StatusInternalServerError
+		var ue userError
+		if errors.As(err, &ue) {
+			code = http.StatusBadRequest
+		}
+		w.WriteHeader(code)
+		v = api.Error{Message: err.Error()}
+	} else if v == nil {
+		v = struct{}{}
+	}
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("sending a reply: %v", err)
+	}
+}
+
+func decode[T any](r *http.Request) (T, error) {
+	var v T
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return v, badf("bad request: %v", err)
+	}
+	return v, nil
+}
+
+// Handler is the REST API. Changes run to completion even if the client goes
+// away, so pressing Ctrl-C cannot leave an agent half changed.
+func (d *Daemon) Handler() http.Handler {
+	m := http.NewServeMux()
+	name := func(r *http.Request) string { return r.PathValue("name") }
+	bg := func(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
+
+	m.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.List(r.Context())
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.AddRequest](r)
+		if err == nil {
+			err = d.Add(bg(r), q)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Get(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("DELETE /v1/agents/{name}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.Remove(bg(r), name(r)))
+	})
+	m.HandleFunc("PUT /v1/agents/{name}/state", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.StateRequest](r)
+		if err == nil {
+			err = d.SetState(bg(r), name(r), q.State)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/restart", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.Restart(bg(r), name(r)))
+	})
+	m.HandleFunc("PUT /v1/agents/{name}/limits", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.LimitsRequest](r)
+		if err == nil {
+			err = d.SetLimits(bg(r), name(r), q)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/attach", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Attach(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/setup", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.SetupCommand(r.Context(), name(r), r.URL.Query().Get("auth"))
+		reply(w, v, err)
+	})
+	m.HandleFunc("PUT /v1/agents/{name}/auth", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.AuthRequest](r)
+		if err == nil {
+			err = d.SetAuth(name(r), q.Auth)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/logs", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Logs(r.Context(), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, badf("no such API call: %s %s", r.Method, fmt.Sprintf("%.100s", r.URL.Path)))
+	})
+	return m
+}

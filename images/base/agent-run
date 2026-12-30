@@ -1,0 +1,51 @@
+#!/bin/bash
+# Starts the vendor CLI on its saved conversation. Runs inside tmux.
+state=~/.agentctl
+session=$(cat "$state/session" 2>/dev/null)
+[[ $session =~ ^[0-9a-fA-F-]{36}$ ]] || session=
+cd "$AGENT_DIR" || exit 1
+
+has() { compgen -G "$1" > /dev/null; }
+
+case $AGENT_TYPE in
+claude)
+  # Its default, /tmp/claude-UID, breaks if the agent's folder is below it.
+  export CLAUDE_CODE_TMPDIR=/tmp/agent
+  mkdir -p "$CLAUDE_CODE_TMPDIR"
+  # Claude defaults to auto mode; the owner answers prompts unless they change it.
+  args=(--settings /opt/agentctl/claude-settings.json --permission-mode default)
+  [[ $AGENT_AUTH == account ]] && args+=(--remote-control "$AGENT_NAME")
+  if [[ -n $session ]] && has "$HOME/.claude/projects/*/$session.jsonl"; then
+    args+=(--resume "$session")
+  elif has "$HOME/.claude/projects/*/*.jsonl"; then
+    args+=(--continue)
+  else
+    session=$(cat /proc/sys/kernel/random/uuid)
+    printf '%s\n' "$session" > "$state/session"
+    args+=(--session-id "$session")
+  fi
+  exec claude "${args[@]}"
+  ;;
+codex)
+  # The history is private to this agent, so "last" is this agent's conversation.
+  if [[ -n $(find ~/.codex/sessions -name '*.jsonl' -print -quit 2>/dev/null) ]]; then
+    exec codex resume --last
+  fi
+  exec codex
+  ;;
+agy)
+  args=()
+  if [[ $AGENT_AUTH == account ]]; then
+    args+=(--remote-control)
+  else
+    GEMINI_API_KEY=$(cat "$state/apikey") || exit 1
+    export GEMINI_API_KEY
+  fi
+  has "$HOME/.gemini/antigravity-cli/conversations/*.db" && args+=(--continue)
+  exec agy "${args[@]}"
+  ;;
+*)
+  echo "unknown agent type: $AGENT_TYPE"
+  exit 1
+  ;;
+esac

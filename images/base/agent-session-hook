@@ -1,0 +1,8 @@
+#!/bin/bash
+# Claude SessionStart hook: remember which conversation is current, so a
+# restart resumes it. Prints nothing, because stdout would become context.
+id=$(jq -r '.session_id // empty' 2>/dev/null)
+[[ $id =~ ^[0-9a-fA-F-]{36}$ ]] || exit 0
+mkdir -p ~/.agentctl
+printf '%s\n' "$id" > ~/.agentctl/session.tmp && mv ~/.agentctl/session.tmp ~/.agentctl/session
+exit 0

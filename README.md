@@ -1,0 +1,61 @@
+# agentctl
+
+Runs Claude, Codex and Antigravity (agy) agents in Docker containers that
+survive reboots, resume their conversation, and can be attached to from a
+terminal. Agents signed in with a vendor account can also be used from that
+vendor's phone app.
+
+This is the first version: one host, no website yet.
+
+## Install
+
+Needs Linux with systemd, Docker (your user must be able to run `docker`), git
+and Go 1.27 or newer.
+
+```
+go build -o ~/.local/bin/agentctl ./cmd/agentctl
+agentctl image update                      # build the standard image
+agentctl daemon install                    # run the daemon as a user service
+sudo loginctl enable-linger $USER          # start it at boot without a login
+```
+
+## Use
+
+```
+agentctl add blog --type claude --repo ~/dev/blog
+agentctl setup blog                        # sign in, once per agent
+agentctl on blog
+agentctl attach blog                       # leave with Ctrl-b, then d
+agentctl ls
+```
+
+`add` gives the agent its own clone in `~/agents/blog`. Agents have no push
+credentials, so fetch their commits from there, review them and push yourself.
+
+| Sign-in | Claude | Codex | agy |
+| --- | --- | --- | --- |
+| Vendor account, with remote control | yes | not built yet | yes |
+| API key, terminal only | yes | yes | yes |
+
+## How it works
+
+- One daemon makes every change, one at a time per agent. The command line talks
+  to it over a Unix socket that only you can open.
+- Each agent is one container running its CLI in tmux. Docker restarts it after
+  a crash or reboot; five restarts in ten minutes mark it `failed`.
+- An agent's login, conversations and current session ID are in its own Docker
+  volume. `remove` keeps that volume and the clone.
+- Containers get no Linux capabilities, no Docker socket and no access to your
+  home folder. They do have internet access.
+- Limits default to half the host's memory and CPUs per agent.
+
+Anyone who can use the daemon's socket or Docker effectively controls the host.
+
+## Tests
+
+```
+go test ./...
+agentctl image update && go test -tags docker ./internal/daemon
+```
+
+The second set runs real containers with stand-in CLIs and needs no login.

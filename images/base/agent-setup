@@ -1,0 +1,90 @@
+#!/bin/bash
+# Signs an agent in and records folder trust. "agentctl setup" runs this in a
+# short-lived container that shares the agent's home volume and folder, after
+# the owner has agreed to trust the folder.
+set -euo pipefail
+umask 077
+state=~/.agentctl
+mkdir -p "$state"
+
+# merge FILE FILTER [jq args]: edit a JSON file in place, creating it if needed.
+merge() {
+  local file=$1 filter=$2; shift 2
+  mkdir -p "$(dirname "$file")"
+  [[ -s $file ]] || echo '{}' > "$file"
+  jq "$@" "$filter" "$file" > "$file.tmp" && mv "$file.tmp" "$file"
+}
+
+read_key() {
+  if [[ -t 0 ]]; then read -rsp "API key (hidden): " key; echo; else read -r key || true; fi
+  [[ -n ${key:-} ]] || { echo "no API key given" >&2; exit 1; }
+}
+
+save_key() { printf '%s\n' "$key" > "$state/apikey"; }
+
+case $AGENT_TYPE:$AGENT_AUTH in
+claude:account)
+  rm -f "$state/apikey"
+  merge ~/.claude/settings.json 'del(.apiKeyHelper)'
+  claude auth login
+  ;;
+claude:apikey)
+  read_key; save_key
+  merge ~/.claude/settings.json '.apiKeyHelper = "cat ~/.agentctl/apikey"'
+  ;;
+codex:apikey)
+  read_key
+  printf '%s\n' "$key" | codex login --with-api-key
+  ;;
+agy:account)
+  rm -f "$state/apikey"
+  merge ~/.gemini/antigravity-cli/settings.json 'del(.modelProvider)'
+  agy login --no-browser
+  ;;
+agy:apikey)
+  read_key; save_key
+  merge ~/.gemini/antigravity-cli/settings.json '.modelProvider = "gemini"'
+  ;;
+*)
+  echo "$AGENT_TYPE does not support sign-in method $AGENT_AUTH yet" >&2
+  exit 1
+  ;;
+esac
+
+case $AGENT_TYPE in
+claude)
+  merge ~/.claude.json '.hasCompletedOnboarding = true
+    | .projects[$d].hasTrustDialogAccepted = true
+    | if $auth == "account" then .remoteDialogSeen = true else . end' \
+    --arg d "$AGENT_DIR" --arg auth "$AGENT_AUTH"
+  ;;
+codex)
+  # Codex's own sandbox cannot run inside Docker's default restrictions, so the
+  # container is the sandbox. Marking the project untrusted makes Codex use its
+  # stricter approval behaviour, so prompts stay on.
+  mkdir -p ~/.codex
+  cat > ~/.codex/config.toml <<EOF
+sandbox_mode = "danger-full-access"
+
+[projects."$AGENT_DIR"]
+trust_level = "untrusted"
+EOF
+  ;;
+agy)
+  merge ~/.gemini/antigravity-cli/settings.json \
+    '.trustedWorkspaces = ((.trustedWorkspaces // []) + [$d] | unique)' --arg d "$AGENT_DIR"
+  # The first run asks about terms of service and data sharing. Those are the
+  # owner's to answer, and would otherwise block an unattended start.
+  if [[ -t 0 && ! -e $state/agy-first-run ]]; then
+    echo
+    echo "agy will now open for its first-run questions. Answer them, then type /exit."
+    read -rp "Press Enter to continue. "
+    [[ ! -e $state/apikey ]] || GEMINI_API_KEY=$(cat "$state/apikey")
+    export GEMINI_API_KEY="${GEMINI_API_KEY:-}"
+    [[ -n $GEMINI_API_KEY ]] || unset GEMINI_API_KEY
+    agy
+    touch "$state/agy-first-run"
+  fi
+  ;;
+esac
+echo "Setup finished."

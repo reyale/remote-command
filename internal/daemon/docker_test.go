@@ -1,0 +1,297 @@
+//go:build docker
+
+package daemon
+
+// These tests run real containers with stand-in CLIs:
+//   agentctl image update && go test -tags docker ./internal/daemon
+
+import (
+	"context"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/reyale/remote-command/internal/api"
+)
+
+const testImage = "agentctl/test:latest"
+
+func TestMain(m *testing.M) {
+	if out, err := exec.Command("docker", "build", "-q", "-t", testImage, "testdata").CombinedOutput(); err != nil {
+		fmt.Printf("building the test image: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func sh(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func eventually(t *testing.T, what string, limit time.Duration, f func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		if f() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting until %s", what)
+}
+
+// live makes a daemon with one agent that is set up, and removes it afterwards.
+func live(t *testing.T, typ, auth string) (*Daemon, string) {
+	t.Helper()
+	d := newDaemon(t)
+	id := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()%1e9)
+	d.cfg.Prefix, d.cfg.Owner = "agentctl-test-"+id+"-", "test-"+id
+	src := filepath.Join(t.TempDir(), "src")
+	sh(t, "git", "init", "-q", src)
+	sh(t, "git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first")
+	t.Cleanup(func() {
+		exec.Command("docker", "rm", "-f", d.cname("a")).Run()
+		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
+	})
+	if err := d.Add(t.Context(), api.AddRequest{Name: "a", Type: typ, Repo: src, Image: testImage, MemoryMB: 512, CPUs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetState(t.Context(), "a", "on"); err == nil {
+		t.Fatal("turned on before setup")
+	}
+	c, err := d.SetupCommand(t.Context(), "a", auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := exec.Command(c.Argv[0], c.Argv[1:]...)
+	p.Stdin = strings.NewReader("sk-test-key\n")
+	if out, err := p.CombinedOutput(); err != nil {
+		t.Fatalf("setup: %v\n%s", err, out)
+	} else if strings.Contains(string(out), "sk-test-key") {
+		t.Fatal("setup printed the API key")
+	}
+	if err := d.SetAuth("a", auth); err != nil {
+		t.Fatal(err)
+	}
+	return d, d.cname("a")
+}
+
+func on(t *testing.T, d *Daemon) {
+	t.Helper()
+	if err := d.SetState(t.Context(), "a", "on"); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, d)
+}
+
+func ready(t *testing.T, d *Daemon) {
+	t.Helper()
+	eventually(t, "the CLI is ready", 20*time.Second, func() bool {
+		s, err := d.Logs(context.Background(), "a")
+		return err == nil && strings.Contains(s, "ready")
+	})
+}
+
+func stateOf(t *testing.T, d *Daemon) string {
+	t.Helper()
+	a, err := d.Get(context.Background(), "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.State
+}
+
+func lastCall(t *testing.T, c string) string {
+	t.Helper()
+	return sh(t, "docker", "exec", c, "tail", "-n1", "/home/agent/calls")
+}
+
+func session(t *testing.T, c string) string {
+	t.Helper()
+	return sh(t, "docker", "exec", c, "cat", "/home/agent/.agentctl/session")
+}
+
+func typeIn(t *testing.T, c, text string) {
+	t.Helper()
+	sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", text, "Enter")
+}
+
+func TestClaudeKeepsItsConversation(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	first := session(t, c)
+	if got := lastCall(t, c); !strings.Contains(got, "--session-id "+first) || !strings.Contains(got, "--remote-control a") ||
+		!strings.Contains(got, "--permission-mode default") {
+		t.Fatalf("first start: %s", got)
+	}
+	if err := d.Restart(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--resume "+first) {
+		t.Fatalf("after restart: %s", got)
+	}
+	// /clear starts a new conversation; that is the one to come back to.
+	typeIn(t, c, "/clear")
+	eventually(t, "the session changes", 10*time.Second, func() bool { return session(t, c) != first })
+	second := session(t, c)
+	// Quitting the CLI by accident brings it back.
+	typeIn(t, c, "/exit")
+	eventually(t, "it resumes after /exit", 30*time.Second, func() bool {
+		out, err := exec.Command("docker", "exec", c, "tail", "-n1", "/home/agent/calls").Output()
+		return err == nil && strings.Contains(string(out), "--resume "+second)
+	})
+	// Off and on again, with a new container in between.
+	if err := d.SetState(t.Context(), "a", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if s := stateOf(t, d); s != "off" {
+		t.Fatalf("state is %q", s)
+	}
+	sh(t, "docker", "rm", c)
+	on(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--resume "+second) {
+		t.Fatalf("after recreating the container: %s", got)
+	}
+}
+
+func TestAPIKeyMeansNoRemoteControl(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []string{"claude", "codex", "agy"} {
+		t.Run(typ, func(t *testing.T) {
+			t.Parallel()
+			d, c := live(t, typ, api.AuthAPIKey)
+			on(t, d)
+			if got := lastCall(t, c); strings.Contains(got, "remote-control") {
+				t.Errorf("started with remote control: %s", got)
+			}
+			a, _ := d.Get(t.Context(), "a")
+			if a.RemoteControl {
+				t.Error("reported remote control")
+			}
+			if s := sh(t, "docker", "inspect", c); strings.Contains(s, "sk-test-key") {
+				t.Error("the API key is visible in docker inspect")
+			}
+		})
+	}
+}
+
+func TestContainment(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	if err := d.SetLimits(t.Context(), "a", api.LimitsRequest{MemoryMB: 768, CPUs: 2}); err != nil {
+		t.Fatal(err)
+	}
+	got := sh(t, "docker", "inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}} {{len .Mounts}}", c)
+	if want := "805306368 2000000000 [ALL] false 2"; got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if out := sh(t, "docker", "exec", c, "sh", "-c", "ls /home; ls /var/run/docker.sock 2>&1 || true"); !strings.HasPrefix(out, "agent\n") || !strings.Contains(out, "No such file") {
+		t.Errorf("the container can see too much: %s", out)
+	}
+}
+
+func TestStopOutsideIsLeftAlone(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	sh(t, "docker", "stop", "-t", "3", c)
+	if err := d.reconcile(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := stateOf(t, d); s != "stopped outside agentctl" {
+		t.Errorf("state is %q", s)
+	}
+}
+
+func TestReconcileFinishesHalfDoneChanges(t *testing.T) {
+	t.Parallel()
+	d, _ := live(t, "claude", api.AuthAccount)
+	r, _ := d.store.get("a")
+	r.On = true // the daemon died after saving, before starting
+	d.store.put(r)
+	d.reconcile(t.Context())
+	if s := stateOf(t, d); s != "running" {
+		t.Errorf("half-done on: %q", s)
+	}
+	r.On = false
+	d.store.put(r)
+	d.reconcile(t.Context())
+	if s := stateOf(t, d); s != "off" {
+		t.Errorf("half-done off: %q", s)
+	}
+}
+
+func TestCrashLoopIsStopped(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go d.watch(ctx)
+	sh(t, "docker", "exec", c, "touch", "/home/agent/crash")
+	typeIn(t, c, "/exit")
+	eventually(t, "the agent is marked failed", 60*time.Second, func() bool { return stateOf(t, d) == "failed" })
+	if s, err := d.Logs(t.Context(), "a"); err != nil || !strings.Contains(s, "boom") {
+		t.Errorf("the logs do not show the crash: %v\n%s", err, s)
+	}
+}
+
+func TestConflictingCommandsEndValid(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	srv := httptest.NewServer(d.Handler())
+	defer srv.Close()
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			want := []string{"on", "off"}[i%2]
+			if err := d.SetState(context.Background(), "a", want); err != nil {
+				t.Errorf("%s: %v", want, err)
+			}
+		}()
+	}
+	wg.Wait()
+	r, _ := d.store.get("a")
+	want := map[bool]string{true: "running", false: "off"}[r.On]
+	if s := stateOf(t, d); s != want {
+		t.Errorf("saved on=%v but the state is %q", r.On, s)
+	}
+	if n := sh(t, "docker", "ps", "-aq", "--filter", "name=^"+c+"$"); strings.Contains(n, "\n") {
+		t.Error("more than one container")
+	}
+}
+
+func TestRemoveKeepsData(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAccount)
+	on(t, d)
+	id := session(t, c)
+	r, _ := d.store.get("a")
+	if err := d.Remove(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !isDir(r.Dir) {
+		t.Error("the clone was deleted")
+	}
+	if err := d.Add(t.Context(), api.AddRequest{Name: "a", Type: "claude", Repo: r.Dir, Image: testImage, MemoryMB: 512, CPUs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	on(t, d)
+	if got := lastCall(t, c); !strings.Contains(got, "--resume "+id) {
+		t.Errorf("added back without its conversation: %s", got)
+	}
+}

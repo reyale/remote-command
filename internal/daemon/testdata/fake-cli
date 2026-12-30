@@ -1,0 +1,25 @@
+#!/bin/bash
+# Behaves like a vendor CLI as far as agentctl can tell.
+name=$(basename "$0")
+echo "$name $*" >> ~/calls
+case "$name $*" in
+"claude auth login") echo signed-in > ~/login; exit 0 ;;
+"codex login --with-api-key") cat > ~/login; exit 0 ;;
+esac
+[[ -e ~/crash ]] && { echo "boom"; exit 3; }
+if [[ $name == claude ]]; then
+  while (($#)); do case $1 in --session-id | --resume) id=$2 ;; esac; shift; done
+  mkdir -p ~/.claude/projects/p
+  touch ~/.claude/projects/p/"$id".jsonl
+fi
+echo "fake $name ready"
+while read -r line; do
+  case $line in
+  /exit) exit 0 ;;
+  /clear) # a new conversation, reported through the real hook
+    id=$(cat /proc/sys/kernel/random/uuid)
+    touch ~/.claude/projects/p/"$id".jsonl
+    echo "{\"session_id\":\"$id\"}" | agent-session-hook
+    echo "cleared" ;;
+  esac
+done

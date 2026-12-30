@@ -1,0 +1,7 @@
+// Package base holds the build context of the standard agent image.
+package base
+
+import "embed"
+
+//go:embed Dockerfile agent-start agent-run agent-setup agent-session-hook claude-settings.json tmux.conf
+var Files embed.FS

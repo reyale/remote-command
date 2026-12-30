@@ -1,0 +1,138 @@
+// Package api holds the types and client shared by the command line and daemon.
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+)
+
+const (
+	AuthAccount = "account"
+	AuthAPIKey  = "apikey"
+)
+
+// Agent is an agent's settings plus its live state.
+type Agent struct {
+	Host          string  `json:"host"`
+	Name          string  `json:"name"`
+	Type          string  `json:"type"`
+	Auth          string  `json:"auth"`
+	Dir           string  `json:"dir"`
+	Image         string  `json:"image"`
+	MemoryMB      int64   `json:"memory_mb"`
+	CPUs          float64 `json:"cpus"`
+	On            bool    `json:"on"`
+	State         string  `json:"state"`
+	RemoteControl bool    `json:"remote_control"`
+}
+
+type AddRequest struct {
+	Name     string  `json:"name"`
+	Type     string  `json:"type"`
+	Repo     string  `json:"repo,omitempty"`
+	Dir      string  `json:"dir,omitempty"`
+	Image    string  `json:"image,omitempty"`
+	MemoryMB int64   `json:"memory_mb,omitempty"`
+	CPUs     float64 `json:"cpus,omitempty"`
+}
+
+type StateRequest struct {
+	State string `json:"state"` // "on" or "off"
+}
+
+type LimitsRequest struct {
+	MemoryMB int64   `json:"memory_mb,omitempty"`
+	CPUs     float64 `json:"cpus,omitempty"`
+}
+
+type AuthRequest struct {
+	Auth string `json:"auth"`
+}
+
+// Command is something the client runs itself because it needs the terminal.
+type Command struct {
+	State string   `json:"state"`
+	Argv  []string `json:"argv,omitempty"`
+}
+
+type Error struct {
+	Message string `json:"error"`
+}
+
+// Home is agentctl's state folder. AGENTCTL_HOME overrides it.
+func Home() (string, error) {
+	if h := os.Getenv("AGENTCTL_HOME"); h != "" {
+		return filepath.Abs(h)
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(h, ".local", "share", "agentctl"), nil
+}
+
+func Socket(home string) string { return filepath.Join(home, "agentctl.sock") }
+
+type Client struct{ http *http.Client }
+
+func NewClient(socket string) *Client {
+	return &Client{&http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}}
+}
+
+// AgentPath builds an API path for one agent.
+func AgentPath(name, sub string) string {
+	p := "/v1/agents/" + url.PathEscape(name)
+	if sub != "" {
+		p += "/" + sub
+	}
+	return p
+}
+
+// Do sends in as JSON and decodes the reply into out. Either may be nil.
+func (c *Client) Do(method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, "http://agentctl"+path, body)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		var op *net.OpError
+		if errors.As(err, &op) && op.Op == "dial" {
+			return errors.New("the agentctl daemon is not running; start it with: agentctl daemon install")
+		}
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		var e Error
+		if json.NewDecoder(resp.Body).Decode(&e) == nil && e.Message != "" {
+			return errors.New(e.Message)
+		}
+		return fmt.Errorf("daemon replied %s", resp.Status)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
+}
