@@ -1,0 +1,223 @@
+package daemon
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testPassword = "correct horse"
+
+// site starts a real HTTPS website and returns a browser-like client for it.
+func site(t *testing.T) (*website, string, func() *http.Client) {
+	t.Helper()
+	d := newDaemon(t)
+	d.host = "magus"
+	d.web.addr = "127.0.0.1:0"
+	if err := d.web.SetPassword(testPassword); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.web.stop)
+	roots := x509.NewCertPool()
+	roots.AddCert(d.web.ca.cert)
+	client := func() *http.Client {
+		jar, _ := cookiejar.New(nil)
+		return &http.Client{Jar: jar, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
+	}
+	return d.web, "https://127.0.0.1:" + cpuArg(float64(d.web.port)), client
+}
+
+func send(t *testing.T, c *http.Client, method, url, body string, headers ...string) (int, string) {
+	t.Helper()
+	r, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	resp, err := c.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+func signIn(t *testing.T, c *http.Client, url, pw string) int {
+	t.Helper()
+	code, _ := send(t, c, "POST", url+"/login", `{"password":"`+pw+`"}`)
+	return code
+}
+
+func TestWebNeedsSignIn(t *testing.T) {
+	_, url, client := site(t)
+	c := client()
+	for _, x := range [][2]string{
+		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
+		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
+	} {
+		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 401 {
+			t.Errorf("%s %s without signing in: %d", x[0], x[1], code)
+		}
+	}
+	if code := signIn(t, c, url, "wrong password"); code != 401 {
+		t.Errorf("wrong password: %d", code)
+	}
+	if code := signIn(t, c, url, testPassword); code != 200 {
+		t.Fatalf("right password: %d", code)
+	}
+	if code, _ := send(t, c, "GET", url+"/v1/agents", ""); code != 200 {
+		t.Errorf("signed in: %d", code)
+	}
+	send(t, c, "POST", url+"/logout", "")
+	if code, _ := send(t, c, "GET", url+"/v1/agents", ""); code != 401 {
+		t.Errorf("after signing out: %d", code)
+	}
+}
+
+func TestWebHidesOwnerOnlyCalls(t *testing.T) {
+	_, url, client := site(t)
+	c := client()
+	signIn(t, c, url, testPassword)
+	for _, x := range [][2]string{
+		{"POST", "/v1/agents"}, {"DELETE", "/v1/agents/a"}, {"GET", "/v1/agents/a/setup?auth=apikey"},
+		{"PUT", "/v1/agents/a/auth"}, {"GET", "/v1/agents/a/attach"}, {"PUT", "/v1/web/password"}, {"DELETE", "/v1/web"},
+	} {
+		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 404 && code != 405 {
+			t.Errorf("%s %s is reachable from the website: %d", x[0], x[1], code)
+		}
+	}
+}
+
+func TestWebRefusesOtherSites(t *testing.T) {
+	_, url, client := site(t)
+	c := client()
+	signIn(t, c, url, testPassword)
+	for _, h := range [][]string{{"Origin", "https://evil.example"}, {"Sec-Fetch-Site", "cross-site"}} {
+		if code, _ := send(t, c, "POST", url+"/v1/agents/a/restart", "", h...); code != 403 {
+			t.Errorf("%v: %d", h, code)
+		}
+	}
+}
+
+func TestWebLimitsGuesses(t *testing.T) {
+	_, url, client := site(t)
+	c := client()
+	for range maxFailures {
+		signIn(t, c, url, "wrong password")
+	}
+	if code := signIn(t, c, url, testPassword); code != 429 {
+		t.Errorf("after too many guesses: %d", code)
+	}
+}
+
+func TestNewPasswordSignsEveryoneOut(t *testing.T) {
+	w, url, client := site(t)
+	c := client()
+	signIn(t, c, url, testPassword)
+	if err := w.SetPassword("another password"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := send(t, c, "GET", url+"/v1/agents", ""); code != 401 {
+		t.Errorf("the old session still works: %d", code)
+	}
+	if w.SetPassword("short") == nil {
+		t.Error("accepted a short password")
+	}
+}
+
+func TestSessionsSurviveARestartAndHoldNoSecrets(t *testing.T) {
+	w, url, client := site(t)
+	c := client()
+	signIn(t, c, url, testPassword)
+	b, err := os.ReadFile(filepath.Join(w.d.cfg.Home, "web.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), testPassword) {
+		t.Error("the password is stored in the clear")
+	}
+	again, err := openWebsite(w.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.state.Sessions) != 1 {
+		t.Errorf("%d sessions after reopening", len(again.state.Sessions))
+	}
+	for _, f := range []string{"web.json", "ca.pem"} {
+		if st, err := os.Stat(filepath.Join(w.d.cfg.Home, f)); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", f, st.Mode(), err)
+		}
+	}
+}
+
+func TestWebOff(t *testing.T) {
+	w, url, client := site(t)
+	if err := w.Off(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client().Get(url); err == nil {
+		t.Error("still answering")
+	}
+	if w.Status().On {
+		t.Error("still reported as on")
+	}
+}
+
+func TestRootCannotVouchForOtherSites(t *testing.T) {
+	w, _, _ := site(t)
+	roots := x509.NewCertPool()
+	roots.AddCert(w.ca.cert)
+	check := func(name string, ip net.IP) error {
+		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		c := &x509.Certificate{SerialNumber: serial(), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+		host := name
+		if ip != nil {
+			c.IPAddresses, host = []net.IP{ip}, ip.String()
+		} else {
+			c.DNSNames = []string{name}
+		}
+		der, err := x509.CreateCertificate(rand.Reader, c, w.ca.cert, &key.PublicKey, w.ca.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, _ := x509.ParseCertificate(der)
+		_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: host})
+		return err
+	}
+	for _, ok := range []string{"magus", "magus.local"} {
+		if err := check(ok, nil); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	if err := check("", net.IPv4(192, 168, 1, 5)); err != nil {
+		t.Errorf("private address: %v", err)
+	}
+	if check("claude.ai", nil) == nil || check("", net.IPv4(8, 8, 8, 8)) == nil {
+		t.Error("the root can vouch for a public site")
+	}
+}
+
+func TestPrivateAddresses(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"192.168.1.20": true, "10.1.2.3": true, "127.0.0.1": true, "100.100.1.1": true, "::1": true, "fe80::1": true,
+		"::ffff:192.168.1.5": true, "8.8.8.8": false, "172.32.0.1": false, "2001:db8::1": false, "::ffff:8.8.8.8": false,
+	} {
+		if got := isPrivate(net.ParseIP(ip)); got != want {
+			t.Errorf("%s: %v", ip, got)
+		}
+	}
+}

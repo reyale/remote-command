@@ -37,6 +37,9 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl set NAME [--memory 12g] [--cpus 6]
   agentctl remove NAME            keeps its login, conversations and files
   agentctl image update           build the standard image with current CLIs
+  agentctl web                    show the website's addresses
+  agentctl web password           set its password, which turns it on
+  agentctl web off
   agentctl daemon install | run
 `
 
@@ -66,6 +69,8 @@ func run(args []string) error {
 		return list(c)
 	case "daemon":
 		return daemonCmd(home, rest)
+	case "web":
+		return web(c, rest)
 	case "image":
 		if len(rest) != 1 || rest[0] != "update" {
 			return errors.New("usage: agentctl image update")
@@ -361,6 +366,76 @@ func set(c *api.Client, name string, args []string) error {
 	}
 	fmt.Println(name, "updated")
 	return nil
+}
+
+func web(c *api.Client, args []string) error {
+	var s api.WebStatus
+	switch {
+	case len(args) == 0:
+		if err := c.Do("GET", "/v1/web", nil, &s); err != nil {
+			return err
+		}
+	case len(args) == 1 && args[0] == "password":
+		pw, err := newPassword()
+		if err != nil {
+			return err
+		}
+		if err := c.Do("PUT", "/v1/web/password", api.PasswordRequest{Password: pw}, &s); err != nil {
+			return err
+		}
+	case len(args) == 1 && args[0] == "off":
+		if err := c.Do("DELETE", "/v1/web", nil, nil); err != nil {
+			return err
+		}
+	default:
+		return errors.New("usage: agentctl web [password | off]")
+	}
+	if !s.On {
+		fmt.Println("The website is off. Turn it on with: agentctl web password")
+		return nil
+	}
+	fmt.Println("The website is on:")
+	for _, u := range s.URLs {
+		fmt.Println(" ", u)
+	}
+	fmt.Println("Root certificate fingerprint (SHA-256), to compare before trusting it on a phone:")
+	fmt.Println(" ", s.Fingerprint)
+	return nil
+}
+
+// newPassword asks twice on a terminal, or reads one line from standard input.
+func newPassword() (string, error) {
+	in := bufio.NewReader(os.Stdin)
+	if !isTerminal(os.Stdin) {
+		s, err := in.ReadString('\n')
+		if err != nil && s == "" {
+			return "", errors.New("no password given")
+		}
+		return strings.TrimRight(s, "\r\n"), nil
+	}
+	restore, err := hideInput(os.Stdin.Fd())
+	if err != nil {
+		return "", err
+	}
+	defer restore()
+	read := func(q string) (string, error) {
+		fmt.Print(q)
+		s, err := in.ReadString('\n')
+		fmt.Println()
+		return strings.TrimRight(s, "\r\n"), err
+	}
+	a, err := read("New website password (at least 10 characters): ")
+	if err != nil {
+		return "", err
+	}
+	b, err := read("Again: ")
+	if err != nil {
+		return "", err
+	}
+	if a != b {
+		return "", errors.New("the passwords do not match")
+	}
+	return a, nil
 }
 
 func imageUpdate() error {

@@ -5,7 +5,7 @@ survive reboots, resume their conversation, and can be attached to from a
 terminal. Agents signed in with a vendor account can also be used from that
 vendor's phone app.
 
-This is the first version: one host, no website yet.
+This is an early version that manages one host.
 
 ## Install
 
@@ -35,6 +35,23 @@ credentials, so fetch their commits from there, review them and push yourself.
 | --- | --- | --- | --- |
 | Vendor account, with remote control | yes | not built yet | yes |
 | API key, terminal only | yes | yes | yes |
+
+## Website
+
+```
+agentctl web password      # set a password, which turns the site on
+agentctl web               # show its addresses and certificate fingerprint
+agentctl web off
+```
+
+It lists the agents and can turn them on or off, restart them, change their
+limits and show their screens. Adding, removing and signing in agents is only
+possible from the command line.
+
+The site is HTTPS on port 7443 and refuses connections from public addresses.
+Browsers warn about its certificate until you install the host's root
+certificate, which the sign-in page links to. Compare its fingerprint with
+`agentctl web` first. It can only vouch for private addresses and local names.
 
 ## How it works
 

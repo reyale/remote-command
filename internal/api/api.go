@@ -58,6 +58,22 @@ type AuthRequest struct {
 	Auth string `json:"auth"`
 }
 
+type PasswordRequest struct {
+	Password string `json:"password"`
+}
+
+type WebStatus struct {
+	On          bool     `json:"on"`
+	URLs        []string `json:"urls,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"` // of the root certificate
+}
+
+type HostInfo struct {
+	Name     string `json:"name"`
+	MemoryMB int64  `json:"memory_mb"`
+	CPUs     int    `json:"cpus"`
+}
+
 // Command is something the client runs itself because it needs the terminal.
 type Command struct {
 	State string   `json:"state"`

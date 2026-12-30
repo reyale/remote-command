@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>agentctl</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <h1>agentctl</h1>
+    <input type="text" name="username" value="agentctl" autocomplete="username" hidden>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button class="primary">Sign in</button>
+    <p id="login-error" class="error" role="alert"></p>
+    <p class="hint">Browser warning on this device? Install <a href="agentctl-root.crt">this host’s certificate</a>, after checking its fingerprint against <code>agentctl web</code>.</p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <h1 id="host"></h1>
+    <p id="summary"></p>
+    <button id="logout" class="quiet">Sign out</button>
+  </header>
+  <p id="banner" class="error" role="alert" hidden></p>
+  <main>
+    <ul id="agents"></ul>
+    <p id="empty" hidden>No agents yet. Add one on this host with <code>agentctl add</code>.</p>
+  </main>
+</div>
+
+<template id="agent">
+  <li class="agent">
+    <div class="top">
+      <h2></h2>
+      <span class="state"><i></i><span></span></span>
+    </div>
+    <p class="facts"></p>
+    <p class="folder"></p>
+    <p class="note" hidden></p>
+    <div class="actions">
+      <button class="power"></button>
+      <button class="restart">Restart</button>
+      <button class="logs">Screen</button>
+      <button class="limits">Limits</button>
+    </div>
+  </li>
+</template>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-text"></p>
+    <div class="buttons"><button value="">Cancel</button><button id="confirm-ok" value="ok" class="primary"></button></div>
+  </form>
+</dialog>
+
+<dialog id="limits" aria-labelledby="limits-title">
+  <form method="dialog" id="limits-form">
+    <h2 id="limits-title"></h2>
+    <label for="memory">Memory (GB)</label>
+    <input id="memory" type="number" min="0.25" step="any" inputmode="decimal" required>
+    <label for="cpus">CPUs</label>
+    <input id="cpus" type="number" min="0.1" step="any" inputmode="decimal" required>
+    <p class="hint" id="limits-hint"></p>
+    <p class="error" id="limits-error" role="alert"></p>
+    <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="screen" aria-labelledby="screen-title">
+  <div class="bar"><h2 id="screen-title"></h2><button id="screen-close">Close</button></div>
+  <pre id="screen-text" tabindex="0"></pre>
+</dialog>
+</body>
+</html>

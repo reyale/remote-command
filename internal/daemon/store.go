@@ -63,8 +63,7 @@ func (s *store) all() []record {
 	return out
 }
 
-// put saves r. The file is replaced in one step, so a crash cannot leave half
-// a file, and memory only changes once the disk has.
+// put saves r. Memory only changes once the disk has.
 func (s *store) put(r record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -77,7 +76,16 @@ func (s *store) put(r record) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(s.path), "agents-*.tmp")
+	if err := writeFile(s.path, b); err != nil {
+		return err
+	}
+	s.agents = next
+	return nil
+}
+
+// writeFile replaces a file in one step. Only the owner can read it.
+func writeFile(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -91,9 +99,5 @@ func (s *store) put(r record) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), s.path); err != nil {
-		return err
-	}
-	s.agents = next
-	return nil
+	return os.Rename(f.Name(), path)
 }

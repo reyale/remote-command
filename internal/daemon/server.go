@@ -49,7 +49,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := os.Chmod(sock, 0o600); err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: d.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: d.localHandler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		// Docker may still be starting after a boot, so keep trying.
 		for d.reconcile(ctx) != nil {
@@ -61,6 +61,11 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		d.watch(ctx)
 	}()
+	// A website problem, such as a busy port, must not stop agent management.
+	if err := d.web.start(); err != nil {
+		log.Printf("the website did not start: %v", err)
+	}
+	defer d.web.stop()
 	go func() {
 		<-ctx.Done()
 		stop, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -100,6 +105,26 @@ func decode[T any](r *http.Request) (T, error) {
 		return v, badf("bad request: %v", err)
 	}
 	return v, nil
+}
+
+// localHandler is what the Unix socket serves: the API plus website settings.
+func (d *Daemon) localHandler() http.Handler {
+	m := http.NewServeMux()
+	m.Handle("/", d.Handler())
+	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.web.Status(), nil)
+	})
+	m.HandleFunc("PUT /v1/web/password", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.PasswordRequest](r)
+		if err == nil {
+			err = d.web.SetPassword(q.Password)
+		}
+		reply(w, d.web.Status(), err)
+	})
+	m.HandleFunc("DELETE /v1/web", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.web.Off())
+	})
+	return m
 }
 
 // Handler is the REST API. Changes run to completion even if the client goes

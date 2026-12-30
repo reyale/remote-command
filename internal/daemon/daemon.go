@@ -35,6 +35,7 @@ type Config struct {
 	CloneDir string // where agents' clones go
 	Prefix   string // container name prefix
 	Owner    string // label that marks this daemon's containers
+	WebAddr  string // where the website listens once it is on
 }
 
 func DefaultConfig(home string) (Config, error) {
@@ -42,12 +43,15 @@ func DefaultConfig(home string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-"}
+	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", WebAddr: DefaultWebAddr}
 	if v := os.Getenv("AGENTCTL_CLONES"); v != "" {
 		c.CloneDir = v
 	}
 	if v := os.Getenv("AGENTCTL_PREFIX"); v != "" {
 		c.Prefix = v
+	}
+	if v := os.Getenv("AGENTCTL_WEB_ADDR"); v != "" {
+		c.WebAddr = v
 	}
 	sum := sha256.Sum256([]byte(home))
 	c.Owner = hex.EncodeToString(sum[:6])
@@ -60,6 +64,7 @@ type Daemon struct {
 	host     string
 	hostMB   int64
 	hostCPUs int
+	web      *website
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -82,12 +87,16 @@ func New(cfg Config) (*Daemon, error) {
 		return nil, err
 	}
 	host, _ := os.Hostname()
-	return &Daemon{
+	d := &Daemon{
 		cfg: cfg, store: st, host: host,
 		hostMB:   int64(uint64(si.Totalram) * uint64(si.Unit) / (1 << 20)),
 		hostCPUs: runtime.NumCPU(),
 		locks:    map[string]*sync.Mutex{},
-	}, nil
+	}
+	if d.web, err = openWebsite(d); err != nil {
+		return nil, fmt.Errorf("reading the website settings: %w", err)
+	}
+	return d, nil
 }
 
 // lock makes operations on one agent run one at a time.
