@@ -1,0 +1,51 @@
+#!/bin/bash
+# Claude hook: tells the daemon what the agent is doing, through a file in a
+# folder they share. Prints nothing, because stdout could become context.
+dir=/run/agentctl
+[[ -d $dir ]] || exit 0
+IFS=$'\t' read -r event source note tool subagents < <(jq -r '[.hook_event_name // "-",
+  .source // "-", .notification_type // "-", .tool_name // "-",
+  ([.background_tasks[]? | select(.type == "subagent")] | length)] | @tsv' 2>/dev/null)
+
+now() { local s; read -r s 2>/dev/null < "$dir/activity"; printf '%s' "$s"; }
+put() { [[ $(now) == "$1" ]] || { printf '%s\n' "$1" > "$dir/.new.$BASHPID" && mv "$dir/.new.$BASHPID" "$dir/activity"; }; }
+
+# Claude says nothing when a prompt is approved, only when the command ends,
+# which may be much later. So look for the command: a new process of Claude's.
+await_approval() {
+  local pid=$PPID before new last=
+  while [[ $pid -gt 1 && $(ps -o comm= -p "$pid") != claude ]]; do pid=$(ps -o ppid= -p "$pid" | tr -d ' '); done
+  [[ $pid -gt 1 ]] || return
+  before=" $(pgrep -P "$pid" | tr '\n' ' ')"
+  (
+    while sleep 1; [[ $(now) == waiting || $(now) == unanswered ]] && kill -0 "$pid"; do
+      new=' '
+      for p in $(pgrep -P "$pid"); do
+        [[ $before == *" $p "* ]] && continue
+        [[ $last == *" $p "* ]] && { put working; exit; } # still there, so not just a hook
+        new+="$p "
+      done
+      last=$new
+    done
+  ) < /dev/null > /dev/null 2>&1 &
+  disown
+}
+
+case $event in
+SessionStart) [[ $source == compact ]] || put ready ;;
+UserPromptSubmit | PreToolUse | PostToolUse | PostToolUseFailure) put working ;;
+PermissionRequest)
+  put waiting
+  [[ $tool != Bash ]] || await_approval
+  ;;
+Notification)
+  case $note in
+  permission_prompt | elicitation_dialog | elicitation_url_dialog) put unanswered ;;
+  elicitation_response | elicitation_complete) put working ;;
+  esac
+  ;;
+Stop) if [[ $subagents -gt 0 ]]; then put working; else put done; fi ;;
+StopFailure) put error ;;
+Interrupt) put ready ;;
+esac
+exit 0

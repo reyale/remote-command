@@ -17,11 +17,16 @@ import (
 var (
 	statusTypes  = []string{"claude", "codex", "agy"}
 	statusStates = []string{"off", "running", "restarting", "failed", "needs setup", "stopped outside agentctl", "started outside agentctl"}
+
+	statusActivities = []string{api.ActivityReady, api.ActivityWorking, api.ActivityWaiting, api.ActivityDone, api.ActivityError}
 )
 
 const (
 	flagRemote = 1 << iota
 	flagOn
+
+	activityShift = 2 // three bits: 0, or 1 + the place in statusActivities
+	activityMask  = 7
 
 	maxStatus = 8000 // far more agents than one host can run
 )
@@ -42,6 +47,7 @@ func encodeStatus(id hostID, rev int64, as []api.Agent) []byte {
 		if a.On {
 			flags |= flagOn
 		}
+		flags |= byte(slices.Index(statusActivities, a.Activity)+1) << activityShift
 		p = append(p, byte(len(a.Name)))
 		p = append(p, a.Name...)
 		// An unknown value becomes 255, which readers show as "unknown".
@@ -73,8 +79,12 @@ func decodeStatus(p []byte) (id hostID, rev int64, as []api.Agent, ok bool) {
 			return id, 0, nil, false
 		}
 		rest := p[1+l:]
-		as = append(as, api.Agent{Name: string(p[1 : 1+l]), Type: pick(statusTypes, rest[0]), State: pick(statusStates, rest[1]),
-			RemoteControl: rest[2]&flagRemote != 0, On: rest[2]&flagOn != 0})
+		a := api.Agent{Name: string(p[1 : 1+l]), Type: pick(statusTypes, rest[0]), State: pick(statusStates, rest[1]),
+			RemoteControl: rest[2]&flagRemote != 0, On: rest[2]&flagOn != 0}
+		if i := int(rest[2] >> activityShift & activityMask); i > 0 && i <= len(statusActivities) {
+			a.Activity = statusActivities[i-1]
+		}
+		as = append(as, a)
 		p = rest[3:]
 	}
 	return id, rev, as, true

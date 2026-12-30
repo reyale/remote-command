@@ -35,6 +35,22 @@ type Agent struct {
 	On            bool    `json:"on"`
 	State         string  `json:"state"`
 	RemoteControl bool    `json:"remote_control"`
+	Activity      string  `json:"activity,omitempty"` // while running, if the agent reports it
+}
+
+// What a running agent is doing.
+const (
+	ActivityReady   = "ready"
+	ActivityWorking = "working"
+	ActivityWaiting = "waiting for you"
+	ActivityDone    = "done"
+	ActivityError   = "stopped by an error"
+)
+
+// NotifySettings say where notifications go. The token is never sent back.
+type NotifySettings struct {
+	URL   string `json:"url"` // server and topic, empty if off
+	Token string `json:"token,omitempty"`
 }
 
 type AddRequest struct {

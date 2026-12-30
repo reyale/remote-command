@@ -71,6 +71,7 @@ type Daemon struct {
 	web      *website
 	found    *discovery
 	links    *links
+	notify   *notifier
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -98,6 +99,9 @@ func New(cfg Config) (*Daemon, error) {
 		hostMB:   int64(uint64(si.Totalram) * uint64(si.Unit) / (1 << 20)),
 		hostCPUs: runtime.NumCPU(),
 		locks:    map[string]*sync.Mutex{},
+	}
+	if d.notify, err = openNotifier(d); err != nil {
+		return nil, fmt.Errorf("reading the notification settings: %w", err)
 	}
 	if d.web, err = openWebsite(d); err != nil {
 		return nil, fmt.Errorf("reading the website settings: %w", err)
@@ -153,11 +157,15 @@ func state(r record, c container, exists bool) string {
 
 func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	c, ok := cs[r.Name]
-	return api.Agent{
+	a := api.Agent{
 		Host: d.host, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: r.Image,
 		MemoryMB: r.MemoryMB, CPUs: r.CPUs, On: r.On, State: state(r, c, ok),
 		RemoteControl: r.Auth == api.AuthAccount,
 	}
+	if a.State == "running" {
+		a.Activity = activities[d.activity(r)]
+	}
+	return a
 }
 
 func (d *Daemon) List(ctx context.Context) ([]api.Agent, error) {
@@ -318,7 +326,7 @@ func clone(ctx context.Context, repo, dir string) error {
 // configHash changes when a container must be recreated. Limits are left out
 // because Docker can change those on a live container.
 func configHash(r record, imageID string) string {
-	return digest([]byte(strings.Join([]string{"v2", r.Name, r.Type, r.Auth, r.Dir, imageID, scriptsKey}, "\x00")))
+	return digest([]byte(strings.Join([]string{"v3", r.Name, r.Type, r.Auth, r.Dir, imageID, scriptsKey}, "\x00")))
 }
 
 func digest(b []byte) string {
@@ -392,6 +400,11 @@ func (d *Daemon) start(ctx context.Context, r record) error {
 			"--log-opt", "max-size=10m", "--log-opt", "max-file=3",
 			"--label", labelOwner + "=" + d.cfg.Owner, "--label", labelAgent + "=" + r.Name,
 			"--label", labelConfig + "=" + hash}, d.boxArgs(r)...)
+		// Kept outside the clone and the home volume, where the daemon can read it.
+		if err := os.MkdirAll(d.activityDir(r.Name), 0o700); err != nil {
+			return err
+		}
+		args = append(args, "--mount", "type=bind,source="+d.activityDir(r.Name)+",target=/run/agentctl")
 		args = append(args, "--env", "AGENT_AUTH="+r.Auth, id)
 		if _, err := docker(ctx, args...); err != nil {
 			return err
@@ -688,6 +701,7 @@ func (d *Daemon) fail(ctx context.Context, name string) error {
 		return nil
 	}
 	log.Printf("%s keeps crashing; stopping it", name)
+	d.notify.send(name, "crash")
 	r.Failed = true
 	if err := d.store.put(r); err != nil {
 		return err

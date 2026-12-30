@@ -281,8 +281,9 @@ func TestPasswordIsShared(t *testing.T) {
 
 func TestStatusMessages(t *testing.T) {
 	as := []api.Agent{
-		{Name: "blog", Type: "claude", State: "running", On: true, RemoteControl: true},
+		{Name: "blog", Type: "claude", State: "running", On: true, RemoteControl: true, Activity: api.ActivityWaiting},
 		{Name: "x", Type: "agy", State: "needs setup"},
+		{Name: "y", Type: "claude", State: "running", On: true, Activity: api.ActivityError},
 	}
 	p := encodeStatus(hostID{7}, 99, as)
 	id, rev, got, ok := decodeStatus(p)

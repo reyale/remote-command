@@ -52,6 +52,24 @@ agentctl resume blog 1a2b3c4d              # go back to one
 Switching interrupts what the agent is doing. Its files are the same in every
 conversation.
 
+`agentctl ls` and the website show what each Claude agent is doing: ready,
+working, waiting for you, done, or stopped by an error.
+
+To hear about it on your phone, use [ntfy](https://ntfy.sh):
+
+```
+agentctl notify https://ntfy.sh            # makes up a secret topic; subscribe to it in the app
+agentctl notify test
+agentctl notify off
+```
+
+You get a message when a prompt goes unanswered for a few seconds, when work that
+took over a minute is done, when an error ends it, and when any agent keeps
+crashing. Messages hold the host's and agent's names and what happened, nothing
+from the conversation. On ntfy.sh, anyone who knows the topic can read them. Your
+own server works too: `agentctl notify https://ntfy.example.com/agents --token`.
+The setting is shared with linked hosts.
+
 | Sign-in | Claude | Codex | agy |
 | --- | --- | --- | --- |
 | Vendor account, with remote control | yes | not built yet | yes |

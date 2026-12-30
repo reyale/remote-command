@@ -38,6 +38,11 @@ function showLogin() {
 
 const looks = {
   running: "good",
+  ready: "good",
+  working: "good",
+  done: "good",
+  "waiting for you": "warn",
+  "stopped by an error": "bad",
   restarting: "warn",
   failed: "bad",
   "needs setup": "warn",
@@ -88,7 +93,9 @@ function render(hosts) {
     renderAgents(g.querySelector(".agents"), all.filter((a) => a.hostID === h.id));
   });
   const n = all.filter((a) => a.live && a.state === "running").length;
-  $("summary").textContent = `${n} of ${all.length} running`;
+  const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
+  $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
+  document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
 }
 
 function renderAgents(list, agents) {
@@ -112,8 +119,9 @@ function renderAgents(list, agents) {
       if (n.textContent !== text) n.textContent = text;
     };
     set("h3", a.name);
-    set(".state span", doing || (a.live ? a.state : `was ${a.state}`));
-    el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[a.state] || ""}`;
+    const shown = a.activity || a.state;
+    set(".state span", doing || (a.live ? shown : `was ${shown}`));
+    el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[shown] || ""}`;
     const signIn = a.auth === "account" ? "remote control" : a.auth === "apikey" ? "API key, no remote control" : "not signed in";
     // Limits come a moment after an agent on another host is first heard of.
     set(".facts", a.memory_mb ? `${a.type} · ${signIn} · ${gb(a.memory_mb)} GB, ${a.cpus} CPUs` : a.type);
@@ -154,7 +162,6 @@ async function refresh() {
     const [all, hosts] = await Promise.all([call("GET", "/v1/all"), call("GET", "/v1/hosts")]);
     if (mine !== epoch) return;
     $("host").textContent = host.name;
-    document.title = `${host.name} · agentctl`;
     render(all);
     renderHosts(hosts.filter((h) => !h.self && !h.linked));
     $("banner").hidden = true;

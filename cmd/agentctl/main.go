@@ -46,6 +46,10 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl web                    show the website's addresses
   agentctl web password           set its password, which turns it on
   agentctl web off
+  agentctl notify                 show where notifications go
+  agentctl notify URL [--token]   send them to an ntfy topic, for all linked hosts;
+                                  without a topic in the URL, a secret one is made up
+  agentctl notify test | off
   agentctl hosts                  machines running agentctl on this network
   agentctl hosts link             print a code that lets another host join
   agentctl hosts join CODE        run on the other host
@@ -88,6 +92,8 @@ func run(args []string) error {
 		return hosts(c, rest)
 	case "doctor":
 		return doctor(c)
+	case "notify":
+		return notify(c, rest)
 	case "web":
 		return web(c, rest)
 	case "image":
@@ -337,6 +343,9 @@ func list(c *api.Client) error {
 			notes = append(notes, s)
 		}
 		for _, a := range h.Agents {
+			if a.Activity != "" {
+				a.State = a.Activity
+			}
 			if !h.Self {
 				a.Name = h.Name + "/" + a.Name
 				if h.Status != "online" {
@@ -663,6 +672,64 @@ func hostCmd(c *api.Client, args []string) error {
 		return errors.New("usage: agentctl hosts [link | join CODE | leave | forget NAME | new-key]")
 	}
 	return nil
+}
+
+func notify(c *api.Client, args []string) error {
+	var s api.NotifySettings
+	switch {
+	case len(args) == 0:
+		if err := c.Do("GET", "/v1/notify", nil, &s); err != nil {
+			return err
+		}
+	case len(args) == 1 && args[0] == "test":
+		if err := c.Do("POST", "/v1/notify/test", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("Sent. It should be on your phone now.")
+		return nil
+	case len(args) == 1 && args[0] == "off":
+		if err := c.Do("PUT", "/v1/notify", s, nil); err != nil {
+			return err
+		}
+	case strings.HasPrefix(args[0], "http") && (len(args) == 1 || len(args) == 2 && args[1] == "--token"):
+		s.URL = args[0]
+		if len(args) == 2 {
+			var err error
+			if s.Token, err = readSecret("ntfy access token: "); err != nil {
+				return err
+			}
+		}
+		if err := c.Do("PUT", "/v1/notify", s, &s); err != nil {
+			return err
+		}
+	default:
+		return errors.New("usage: agentctl notify [https://SERVER[/TOPIC] [--token] | test | off]")
+	}
+	if s.URL == "" {
+		fmt.Println("Notifications are off. Turn them on with: agentctl notify https://ntfy.sh")
+		return nil
+	}
+	fmt.Println("Notifications go to:", s.URL)
+	fmt.Println("Subscribe to that topic in the ntfy app, then try: agentctl notify test")
+	fmt.Println("Without an access token, anyone who knows the topic can read them, so keep it to yourself.")
+	return nil
+}
+
+func readSecret(prompt string) (string, error) {
+	if isTerminal(os.Stdin) {
+		restore, err := hideInput(os.Stdin.Fd())
+		if err != nil {
+			return "", err
+		}
+		defer restore()
+		fmt.Print(prompt)
+		defer fmt.Println()
+	}
+	s, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if s = strings.TrimSpace(s); s == "" {
+		return "", errors.Join(errors.New("nothing was given"), err)
+	}
+	return s, nil
 }
 
 func web(c *api.Client, args []string) error {

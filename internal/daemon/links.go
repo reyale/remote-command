@@ -272,6 +272,7 @@ type admitRequest struct {
 type admitReply struct {
 	Root     []byte       `json:"root"`
 	Password webPassword  `json:"password"`
+	Notify   notifyTarget `json:"notify"`
 	Host     linkedHost   `json:"host"` // the one that made the code; address and port left out
 	Others   []linkedHost `json:"others"`
 }
@@ -292,7 +293,7 @@ func (l *links) admit(w http.ResponseWriter, r *http.Request) {
 		status(w, http.StatusForbidden, errors.New("this code is wrong, expired or already used; make a new one with: agentctl hosts link"))
 		return
 	}
-	out := admitReply{Root: l.state.Root, Password: pw, Host: linkedHost{ID: l.id(), Name: l.d.host}}
+	out := admitReply{Root: l.state.Root, Password: pw, Notify: l.d.notify.target(), Host: linkedHost{ID: l.id(), Name: l.d.host}}
 	clash := q.Name == l.d.host || q.ID == l.id()
 	for _, h := range l.state.Hosts {
 		clash = clash || (h.Name == q.Name && h.ID != q.ID)
@@ -407,6 +408,9 @@ func (l *links) join(ctx context.Context, code string) (string, error) {
 	l.hint(a.Others)
 	if err := l.d.web.adopt(a.Password, true); err != nil {
 		log.Printf("taking over the website password: %v", err)
+	}
+	if err := l.d.notify.adopt(a.Notify, true); err != nil {
+		log.Printf("taking over the notification settings: %v", err)
 	}
 	if err := l.d.web.start(); err != nil {
 		return "", fmt.Errorf("linked, but the HTTPS port did not open, so other hosts cannot reach this one: %w", err)
@@ -523,6 +527,7 @@ func (l *links) drop(id string) error {
 type checkMessage struct {
 	Host     linkedHost   `json:"host"` // address left out
 	Password webPassword  `json:"password"`
+	Notify   notifyTarget `json:"notify"`
 	Others   []linkedHost `json:"others"`
 	// Only in replies.
 	Agents   []api.Agent `json:"agents"`
@@ -535,7 +540,7 @@ type checkMessage struct {
 func (l *links) greeting() checkMessage {
 	return checkMessage{
 		Host:     linkedHost{ID: l.id(), Name: l.d.host, Port: l.d.web.httpsPort()},
-		Password: l.d.web.password(), Others: l.known(),
+		Password: l.d.web.password(), Notify: l.d.notify.target(), Others: l.known(),
 	}
 }
 
@@ -712,6 +717,9 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 	if err := l.d.web.adopt(m.Password, false); err != nil {
 		log.Printf("password from %s: %v", h.Name, err)
 	}
+	if err := l.d.notify.adopt(m.Notify, false); err != nil {
+		log.Printf("notification settings from %s: %v", h.Name, err)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.state == nil {
@@ -773,7 +781,7 @@ func (l *links) heardStatus(id string, rev int64, as []api.Agent) {
 			l.poke() // added or signed in just now, so get the details
 		}
 		if ok {
-			o.State, o.On, o.RemoteControl = a.State, a.On, a.RemoteControl
+			o.State, o.On, o.RemoteControl, o.Activity = a.State, a.On, a.RemoteControl, a.Activity
 			a = o
 		}
 		out = append(out, a)
@@ -1018,6 +1026,9 @@ func (l *links) peerHandler() http.Handler {
 		l.hint(q.Others)
 		if err := l.d.web.adopt(q.Password, false); err != nil {
 			log.Printf("password from %s: %v", q.Host.Name, err)
+		}
+		if err := l.d.notify.adopt(q.Notify, false); err != nil {
+			log.Printf("notification settings from %s: %v", q.Host.Name, err)
 		}
 		out := l.greeting()
 		out.MemoryMB, out.CPUs, out.Rev = l.d.hostMB, l.d.hostCPUs, time.Now().UnixNano()

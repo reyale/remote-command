@@ -38,9 +38,9 @@ COPY --from=codex /opt/cli/codex /opt/cli/codex
 COPY --from=agy /opt/cli/agy /opt/cli/agy
 RUN for c in claude codex agy; do ln -s /opt/cli/$c/.local/bin/$c /usr/local/bin/$c; done
 COPY claude-settings.json tmux.conf /opt/agentctl/
-COPY agent-start agent-run agent-setup agent-session-hook /usr/local/bin/
+COPY agent-start agent-run agent-setup agent-session-hook agent-activity-hook /usr/local/bin/
 # Not COPY --chmod, which Docker without the buildx plugin does not know.
-RUN cd /usr/local/bin && chmod 755 agent-start agent-run agent-setup agent-session-hook
+RUN cd /usr/local/bin && chmod 755 agent-start agent-run agent-setup agent-session-hook agent-activity-hook
 ENV DISABLE_AUTOUPDATER=1 TERM=xterm-256color
 USER agent
 ENTRYPOINT ["tini", "--"]

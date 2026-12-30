@@ -1,8 +1,15 @@
 {
   "cleanupPeriodDays": 3650,
   "hooks": {
-    "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "/usr/local/bin/agent-session-hook" }] }
-    ]
+    "SessionStart": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-session-hook"}, {"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "PreToolUse": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "PostToolUse": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "PostToolUseFailure": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "Notification": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "Stop": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "StopFailure": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}],
+    "Interrupt": [{"hooks": [{"type": "command", "command": "/usr/local/bin/agent-activity-hook"}]}]
   }
 }

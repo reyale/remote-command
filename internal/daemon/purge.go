@@ -171,6 +171,9 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 			return err
 		}
 	}
+	if err := deleteTree(d.activityDir(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	return d.store.drop(name)
 }
 

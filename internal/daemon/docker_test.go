@@ -54,6 +54,11 @@ func eventually(t *testing.T, what string, limit time.Duration, f func() bool) {
 // live makes a daemon with one agent that is set up, and removes it afterwards.
 func live(t *testing.T, typ, auth string) (*Daemon, string) {
 	t.Helper()
+	return liveImage(t, typ, auth, testImage)
+}
+
+func liveImage(t *testing.T, typ, auth, image string) (*Daemon, string) {
+	t.Helper()
 	d := newDaemon(t)
 	id := strings.ToLower(rand.Text()[:12])
 	d.cfg.Prefix, d.cfg.Owner = "agentctl-test-"+id+"-", "test-"+id
@@ -64,7 +69,7 @@ func live(t *testing.T, typ, auth string) (*Daemon, string) {
 		exec.Command("docker", "rm", "-f", d.cname("a")).Run()
 		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
 	})
-	if err := d.Add(t.Context(), api.AddRequest{Name: "a", Type: typ, Repo: src, Image: testImage, MemoryMB: 512, CPUs: 1}); err != nil {
+	if err := d.Add(t.Context(), api.AddRequest{Name: "a", Type: typ, Repo: src, Image: image, MemoryMB: 512, CPUs: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.SetState(t.Context(), "a", "on"); err == nil {
@@ -196,7 +201,7 @@ func TestContainment(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sh(t, "docker", "inspect", "-f", "{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}} {{.HostConfig.CapDrop}} {{.HostConfig.Privileged}} {{len .Mounts}}", c)
-	if want := "805306368 2000000000 [ALL] false 2"; got != want {
+	if want := "805306368 2000000000 [ALL] false 3"; got != want {
 		t.Errorf("got %s, want %s", got, want)
 	}
 	if out := sh(t, "docker", "exec", c, "sh", "-c", "ls /home; ls /var/run/docker.sock 2>&1 || true"); !strings.HasPrefix(out, "agent\n") || !strings.Contains(out, "No such file") {
@@ -500,5 +505,132 @@ func TestConversationsAreClaudeOnly(t *testing.T) {
 	}
 	if _, err := d.Switch(t.Context(), "a", ""); err == nil {
 		t.Error("switched")
+	}
+}
+
+// TestRealClaudeActivity runs the real Claude CLI against a scripted API inside
+// the container, so it notices if a new version reports things differently.
+func TestRealClaudeActivity(t *testing.T) {
+	t.Parallel()
+	d, c := liveImage(t, "claude", api.AuthAPIKey, DefaultImage)
+	r, _ := d.store.get("a")
+	if _, err := d.inVolume(t.Context(), r, true, "", "sh", "-c",
+		`f=~/.claude/settings.json; jq '.env = {ANTHROPIC_BASE_URL: "http://127.0.0.1:9000", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"}' $f > $f.new && mv $f.new $f`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetState(t.Context(), "a", "on"); err != nil {
+		t.Fatal(err)
+	}
+	fake, err := os.ReadFile("testdata/fake_api.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "docker", "exec", "-d", c, "python3", "-I", "-c", string(fake))
+	is := func(what, want string, limit time.Duration) {
+		t.Helper()
+		eventually(t, what+": "+want, limit, func() bool { return d.activity(r) == want })
+	}
+	phone := fakeNtfy(t, 200)
+	if err := d.notify.set(api.NotifySettings{URL: phone.URL + "/t"}); err != nil {
+		t.Fatal(err)
+	}
+	go d.watchActivity(t.Context())
+	go d.notify.run(t.Context())
+	screen := func() string {
+		out, _ := docker(context.Background(), "exec", c, "tmux", "capture-pane", "-p", "-t", "main")
+		return out
+	}
+	defer func() {
+		if t.Failed() {
+			t.Logf("screen:\n%s", screen())
+		}
+	}()
+	is("started", "ready", 20*time.Second)
+	eventually(t, "the input box is there", 20*time.Second, func() bool { return strings.Contains(screen(), "? for shortcuts") })
+	if a, err := d.Get(t.Context(), "a"); err != nil || a.Activity != api.ActivityReady {
+		t.Errorf("%+v %v", a, err)
+	}
+	say := func(s string) {
+		t.Helper()
+		typeIn(t, c, s)
+		time.Sleep(300 * time.Millisecond) // long pasted text needs its own Enter
+		sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", "Enter")
+	}
+	key := func(k string) { t.Helper(); sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", k) }
+
+	say("please wait")
+	is("thinking", "working", 5*time.Second)
+	key("Escape")
+	is("interrupted", "ready", 5*time.Second)
+	key("C-u") // it puts the text back
+
+	say("please run it")
+	is("a prompt", "waiting", 5*time.Second)
+	is("a prompt left alone", "unanswered", 12*time.Second)
+	time.Sleep(1500 * time.Millisecond) // the daemon looks once a second
+	key("Enter")
+	is("approved, while the command still runs", "working", 4*time.Second)
+	if sh(t, "docker", "exec", c, "sh", "-c", "ls made.txt 2>/dev/null || echo no") != "no" {
+		t.Error("the command had already ended, so this showed nothing")
+	}
+	is("finished", "done", 12*time.Second)
+
+	say("please ask")
+	is("a question", "waiting", 5*time.Second)
+	is("a question left alone", "unanswered", 12*time.Second)
+	time.Sleep(1500 * time.Millisecond) // the daemon looks once a second
+	key("Enter")
+	is("answered", "done", 5*time.Second)
+	for i := range 2 { // the prompt and the question; the turns were too short for "done"
+		select {
+		case m := <-phone.got:
+			if m["title"] != d.host+"/a is waiting for you" {
+				t.Errorf("notified: %v", m)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d notifications arrived", i)
+		}
+	}
+	if n := len(phone.got); n > 0 {
+		t.Errorf("%d notifications too many: %v", n, <-phone.got)
+	}
+	if err := d.SetState(t.Context(), "a", "off"); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := d.Get(t.Context(), "a"); err != nil || a.Activity != "" {
+		t.Errorf("off, but %q", a.Activity)
+	}
+}
+
+// TestActivityHook covers what the scripted API cannot cause.
+func TestActivityHook(t *testing.T) {
+	t.Parallel()
+	d, c := live(t, "claude", api.AuthAPIKey)
+	on(t, d)
+	r, _ := d.store.get("a")
+	for _, x := range []struct{ in, want string }{
+		{`{"hook_event_name":"UserPromptSubmit"}`, "working"},
+		{`{"hook_event_name":"SessionStart","source":"compact"}`, "working"}, // happens in mid-work
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"1","type":"subagent","status":"running"}]}`, "working"},
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"1","type":"shell","status":"running"}]}`, "done"},
+		{`{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, "done"},
+		{`{"hook_event_name":"StopFailure","error":"rate_limit"}`, "error"},
+		{`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`, "unanswered"},
+		{`not json`, "unanswered"},
+		{`{"hook_event_name":"SessionStart","source":"clear"}`, "ready"},
+	} {
+		if out, err := dockerIn(t.Context(), x.in, "exec", "-i", c, "agent-activity-hook"); err != nil || out != "" {
+			t.Errorf("%s: printed %q, %v", x.in, out, err)
+		}
+		if got := d.activity(r); got != x.want {
+			t.Errorf("%s: %q, not %q", x.in, got, x.want)
+		}
+	}
+	if err := d.Restart(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	ready(t, d)
+	if got := d.activity(r); got != "" {
+		t.Errorf("a restart kept %q", got)
 	}
 }

@@ -62,6 +62,8 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		d.watch(ctx)
 	}()
+	go d.watchActivity(ctx)
+	go d.notify.run(ctx)
 	// A website problem, such as a busy port, must not stop agent management.
 	if err := d.web.start(); err != nil {
 		log.Printf("the website did not start: %v", err)
@@ -141,6 +143,19 @@ func (d *Daemon) localHandler() http.Handler {
 	})
 	m.HandleFunc("DELETE /v1/hosts/{host}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, d.links.forget(r.PathValue("host")))
+	})
+	m.HandleFunc("GET /v1/notify", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, api.NotifySettings{URL: d.notify.target().URL}, nil)
+	})
+	m.HandleFunc("PUT /v1/notify", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.NotifySettings](r)
+		if err == nil {
+			err = d.notify.set(q)
+		}
+		reply(w, api.NotifySettings{URL: d.notify.target().URL}, err)
+	})
+	m.HandleFunc("POST /v1/notify/test", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.notify.test(r.Context()))
 	})
 	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.web.Status(), nil)
