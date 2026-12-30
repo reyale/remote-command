@@ -446,6 +446,20 @@ func TestConversations(t *testing.T) {
 		t.Error("switched to the conversation it already had")
 	}
 
+	// The list waits for a change under way, so that it is never out of date.
+	unlock := d.lock("a")
+	listed := make(chan error, 1)
+	go func() { _, err := d.Sessions(t.Context(), "a"); listed <- err }()
+	select {
+	case <-listed:
+		t.Error("listed in the middle of a change")
+	case <-time.After(2 * time.Second):
+	}
+	unlock()
+	if err := <-listed; err != nil {
+		t.Error(err)
+	}
+
 	// It works while the agent is off, and leaves it off.
 	if err := d.SetState(t.Context(), "a", "off"); err != nil {
 		t.Fatal(err)

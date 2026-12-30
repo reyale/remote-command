@@ -112,6 +112,7 @@ func (d *Daemon) claudeOnly(name string) (record, error) {
 
 // Sessions lists an agent's conversations, the latest first.
 func (d *Daemon) Sessions(ctx context.Context, name string) ([]api.Session, error) {
+	defer d.lock(name)() // a switch under way would make this list wrong
 	r, err := d.claudeOnly(name)
 	if err != nil {
 		return nil, err

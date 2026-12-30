@@ -100,6 +100,7 @@ function renderAgents(list, agents) {
       el.querySelector(".restart").onclick = () => restart(el.agent);
       el.querySelector(".logs").onclick = () => openScreen(el.agent);
       el.querySelector(".limits").onclick = () => openLimits(el.agent);
+      el.querySelector(".talks").onclick = () => openTalks(el.agent);
       cards.set(a.key, el);
     }
     place(list, el, i);
@@ -124,6 +125,8 @@ function renderAgents(list, agents) {
     el.querySelector(".power").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".restart").disabled = !a.live || !!doing || !a.on;
     el.querySelector(".limits").disabled = !a.live || !!doing || !a.memory_mb;
+    el.querySelector(".talks").hidden = a.type !== "claude";
+    el.querySelector(".talks").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".logs").disabled = !a.live || !a.auth;
   });
 }
@@ -245,6 +248,64 @@ $("limits-form").onsubmit = async (e) => {
     $("limits-error").textContent = err.message;
   }
 };
+
+let talksFor = "";
+async function openTalks(a) {
+  const note = (text, bad) => {
+    $("talks-note").textContent = text;
+    $("talks-note").hidden = !text;
+    $("talks-note").classList.toggle("error", !!bad);
+  };
+  talksFor = a.key;
+  $("talks-title").textContent = `Conversations of ${title(a)}`;
+  $("talks-list").replaceChildren();
+  $("talks-new").onclick = () => switchTalk(a, null);
+  note("Loading…");
+  if (!$("talks").open) $("talks").showModal();
+  let list;
+  try {
+    const get = () => call("GET", agentPath(a, "sessions"));
+    list = await get().catch((e) => {
+      if (e instanceof TypeError) return get(); // the connection dropped; see change()
+      throw e;
+    });
+  } catch (e) {
+    if (e instanceof SignedOut) return showLogin();
+    if (talksFor === a.key) note(e instanceof TypeError ? "Can’t reach this host." : e.message, true);
+    return;
+  }
+  if (talksFor !== a.key) return; // another agent's list was opened meanwhile
+  note(list.some((s) => s.current) ? "" : "The current one is new and has no messages yet.");
+  $("talks-new").disabled = !list.some((s) => s.current);
+  $("talks-list").replaceChildren(
+    ...list.map((s) => {
+      const li = document.createElement("li");
+      const text = document.createElement("div");
+      const when = document.createElement("time");
+      when.dateTime = s.updated;
+      when.textContent = new Date(s.updated).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+      text.append(s.title || "(no title)", when);
+      const end = document.createElement(s.current ? "em" : "button");
+      end.textContent = s.current ? "Current" : "Go back";
+      if (!s.current) {
+        end.setAttribute("aria-label", `Go back to ${s.title || "conversation of " + when.textContent}`);
+        end.onclick = () => switchTalk(a, s);
+      }
+      li.append(text, end);
+      return li;
+    }),
+  );
+}
+
+async function switchTalk(a, s) {
+  const what = s ? `Go back to “${s.title || "this conversation"}”?` : `Start a fresh conversation?`;
+  const text = `${a.on ? `Anything ${title(a)} is doing now is interrupted. ` : ""}The current conversation is kept, and files stay as they are.`;
+  if (!(await ask(what, text, s ? "Go back" : "Start fresh"))) return;
+  $("talks").close();
+  change(a, "switching…", "PUT", "session", { id: s ? s.id : "" });
+}
+$("talks-close").onclick = () => $("talks").close();
+$("talks").onclose = () => (talksFor = "");
 
 let screenTimer = 0;
 async function openScreen(a) {

@@ -66,7 +66,7 @@ agentctl web off
 ```
 
 It lists the agents and can turn them on or off, restart them, change their
-limits and show their screens. Adding, removing and signing in agents is only
+limits, show their screens and switch between a Claude agent's conversations. Adding, removing and signing in agents is only
 possible from the command line.
 
 The site is HTTPS on port 7443 and refuses connections from public addresses.

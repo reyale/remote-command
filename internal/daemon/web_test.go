@@ -75,7 +75,8 @@ func TestWebNeedsSignIn(t *testing.T) {
 	_, url, client := site(t)
 	c := client()
 	for _, x := range [][2]string{
-		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
+		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"},
+		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
 		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 401 {
@@ -107,7 +108,6 @@ func TestWebHidesOwnerOnlyCalls(t *testing.T) {
 		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/hosts/magus"},
 		{"DELETE", "/v1/hosts/magus/agents/a"}, {"POST", "/v1/peer/check"},
 		{"GET", "/v1/agents/a/purge"}, {"POST", "/v1/agents/a/purge"}, {"POST", "/v1/hosts/magus/agents/a/purge"}, {"GET", "/v1/doctor"},
-		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 404 && code != 405 {
 			t.Errorf("%s %s is reachable from the website: %d", x[0], x[1], code)

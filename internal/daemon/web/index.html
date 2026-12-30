@@ -60,6 +60,7 @@
       <button class="restart">Restart</button>
       <button class="logs">Screen</button>
       <button class="limits">Limits</button>
+      <button class="talks">Conversations</button>
     </div>
   </li>
 </template>
@@ -83,6 +84,13 @@
     <p class="error" id="limits-error" role="alert"></p>
     <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
   </form>
+</dialog>
+
+<dialog id="talks" aria-labelledby="talks-title">
+  <div class="bar"><h2 id="talks-title"></h2><button id="talks-close">Close</button></div>
+  <button id="talks-new" class="primary">Start a fresh one</button>
+  <p id="talks-note" role="status"></p>
+  <ul id="talks-list"></ul>
 </dialog>
 
 <dialog id="screen" aria-labelledby="screen-title">
