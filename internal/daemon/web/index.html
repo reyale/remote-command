@@ -40,29 +40,39 @@
 
 <template id="group">
   <section class="group">
-    <div class="top"><h2></h2><span class="state"><i></i><span></span></span></div>
-    <p class="load" hidden></p>
-    <ul class="agents"></ul>
-    <p class="empty" hidden>No agents yet.</p>
-    <button class="add">Add agent</button>
+    <div class="fold">
+      <div class="top"><h2><button class="toggle" aria-expanded="false"></button></h2><span class="state"><i></i><span></span></span></div>
+      <p class="load" hidden></p>
+      <p class="count"></p>
+    </div>
+    <div class="body" hidden>
+      <ul class="agents"></ul>
+      <p class="empty" hidden>No agents yet.</p>
+      <button class="add">Add agent</button>
+    </div>
   </section>
 </template>
 
 <template id="agent">
   <li class="agent">
-    <div class="top">
-      <h3></h3>
-      <span class="state"><i></i><span></span></span>
+    <div class="fold">
+      <div class="top">
+        <h3><button class="toggle" aria-expanded="false"></button></h3>
+        <span class="state"><i></i><span></span></span>
+      </div>
+      <p class="facts"></p>
     </div>
-    <p class="facts"></p>
-    <p class="folder"></p>
     <p class="note" hidden></p>
-    <div class="actions">
-      <button class="power"></button>
-      <button class="restart">Restart</button>
-      <button class="logs">Screen</button>
-      <button class="limits">Limits</button>
-      <button class="talks">Conversations</button>
+    <div class="body" hidden>
+      <p class="sign"></p>
+      <p class="folder"></p>
+      <div class="actions">
+        <button class="power"></button>
+        <button class="restart">Restart</button>
+        <button class="logs">Screen</button>
+        <button class="limits">Limits</button>
+        <button class="talks">Conversations</button>
+      </div>
     </div>
   </li>
 </template>

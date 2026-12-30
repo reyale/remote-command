@@ -84,8 +84,7 @@ function render(hosts) {
     }
     place($("groups"), g, i);
     const live = h.self || h.status === "online";
-    g.querySelector(".top").hidden = hosts.length === 1 && !h.error;
-    g.querySelector("h2").textContent = h.name;
+    foldable(g, `host ${h.id}`, h.name);
     g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
@@ -98,6 +97,15 @@ function render(hosts) {
       const text = `CPU ${Math.round(m.cpu_percent)}% · Memory ${gb(m.memory_used_mb)} of ${gb(m.memory_mb)} GB · Disk ${Math.round(m.disk_percent)}%${bad.length ? ` · ${bad.join(", ")}` : ""}`;
       if (load.textContent !== text) load.textContent = text;
     }
+    const waits = h.agents.filter((a) => live && a.activity === "waiting for you").length;
+    const failed = h.agents.filter((a) => a.state === "failed").length;
+    const count = g.querySelector(".count");
+    const parts = [`${h.agents.length || "No"} agent${h.agents.length === 1 ? "" : "s"}`];
+    if (live && h.agents.length) parts.push(`${h.agents.filter((a) => a.state === "running").length} running`);
+    if (waits) parts.push(`${waits} waiting for you`);
+    if (failed) parts.push(`${failed} failed`);
+    if (count.textContent !== parts.join(" · ")) count.textContent = parts.join(" · ");
+    count.classList.toggle("warn", waits + failed > 0);
     g.querySelector(".add").hidden = !live || !!h.error;
     g.querySelector(".add").onclick = () => openAdd(h);
     g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
@@ -107,6 +115,24 @@ function render(hosts) {
   const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
   $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
   document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
+}
+
+// Hosts and agents are closed until tapped. What is open lasts as long as the tab.
+const open = new Set(JSON.parse(sessionStorage.getItem("open") || "[]"));
+
+function foldable(el, key, name) {
+  const b = el.querySelector(":scope > .fold .toggle");
+  if (b.textContent !== name) b.textContent = name;
+  const show = () => {
+    b.setAttribute("aria-expanded", open.has(key));
+    el.querySelector(":scope > .body").hidden = !open.has(key);
+  };
+  b.onclick = () => {
+    if (!open.delete(key)) open.add(key);
+    sessionStorage.setItem("open", JSON.stringify([...open]));
+    show();
+  };
+  show();
 }
 
 function renderAgents(list, agents) {
@@ -123,13 +149,13 @@ function renderAgents(list, agents) {
     }
     place(list, el, i);
     el.agent = a;
+    foldable(el, `agent ${a.key}`, a.name);
     const doing = busy.get(a.key);
     const up = ["running", "restarting", "started outside agentctl"].includes(a.state);
     const set = (sel, text) => {
       const n = el.querySelector(sel);
       if (n.textContent !== text) n.textContent = text;
     };
-    set("h3", a.name);
     const shown = a.activity || a.state;
     set(".state span", doing || (a.live ? shown : `was ${shown}`));
     el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[shown] || ""}`;
@@ -137,9 +163,10 @@ function renderAgents(list, agents) {
     // Limits come a moment after an agent on another host is first heard of.
     const using = a.live && a.used_memory_mb;
     const limits = using
-      ? `using ${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB, ${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus} CPUs`
-      : `${gb(a.memory_mb)} GB, ${a.cpus} CPUs`;
-    set(".facts", a.memory_mb ? `${a.type} · ${signIn} · ${limits}` : a.type);
+      ? `CPU ${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus} · Memory ${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB`
+      : `limits ${a.cpus} CPUs, ${gb(a.memory_mb)} GB`;
+    set(".facts", a.memory_mb ? `${a.type} · ${limits}` : a.type);
+    set(".sign", `Sign-in: ${signIn}`);
     set(".folder", a.dir);
     set(".note", note(a));
     el.querySelector(".note").hidden = !note(a);
