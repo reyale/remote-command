@@ -110,10 +110,10 @@
       <input id="add-name" maxlength="31" pattern="[a-z0-9][a-z0-9\-]*" title="a-z, 0-9 and dashes" autocapitalize="none" spellcheck="false">
       <label for="add-type">Type</label>
       <select id="add-type"><option value="claude">Claude</option><option value="codex">Codex</option></select>
-      <label for="add-repo">Repository</label>
+      <label for="add-repo">Clone from</label>
       <select id="add-repo"></select>
       <input id="add-url" placeholder="https:// or git@ address" aria-label="Repository address" autocapitalize="none" spellcheck="false">
-      <p class="hint">The agent works in its own clone, so yours stays as it is.</p>
+      <p class="hint" id="add-from"></p>
     </div>
     <div id="add-pick">
       <label for="add-image">Image</label>

@@ -428,6 +428,8 @@ $("limits-form").onsubmit = async (e) => {
 let adding = 0; // counts openings of the dialog, so that late replies are dropped
 const hostPath = (id, sub) => `/v1/hosts/${encodeURIComponent(id)}/${sub}`;
 
+const home = (path) => path.replace(/^\/home\/[^/]+(?=\/|$)/, "~");
+
 // openAdd asks for a new agent on a host, or for the sign-in of the given one.
 async function openAdd(host, agent) {
   const mine = ++adding;
@@ -445,6 +447,10 @@ async function openAdd(host, agent) {
     const other = !agent && $("add-repo").value === "";
     $("add-url").hidden = !other;
     $("add-url").required = other;
+    const from = $("add-repo").value;
+    $("add-from").textContent = from
+      ? `The agent gets its own clone of ${home(from)}, with what is committed there. That folder is not changed.`
+      : "The agent gets its own clone.";
     const key = $("add-auth").value === "apikey";
     $("add-key").hidden = !key;
     $("add-key").required = key;
@@ -457,7 +463,7 @@ async function openAdd(host, agent) {
   };
   $("add-type").onchange = methods;
   $("add-repo").onchange = $("add-auth").onchange = show;
-  $("add-repo").replaceChildren(new Option("Another address…", ""));
+  $("add-repo").replaceChildren(new Option("Git address…", ""));
   methods();
   $("add-form").onsubmit = (e) => {
     e.preventDefault();
@@ -473,8 +479,22 @@ async function openAdd(host, agent) {
   fillImages($("add-image"), host.id, "base", () => mine === adding);
   const repos = await call("GET", hostPath(host.id, "repos")).catch(() => []);
   if (mine !== adding || $("add-url").value) return;
-  $("add-repo").prepend(...repos.map((r) => new Option(r.replace(/^\/home\/[^/]+\//, "~/"), r)));
-  $("add-repo").selectedIndex = 0;
+  if (repos.length) {
+    const group = (label, options) => {
+      const g = document.createElement("optgroup");
+      g.label = label;
+      g.append(...options);
+      return g;
+    };
+    const names = repos.map((r) => r.split("/").pop());
+    // Repositories with the same name are told apart by their folder.
+    const label = (r, i) => (names.filter((n) => n === names[i]).length > 1 ? `${names[i]} (${home(r.slice(0, r.lastIndexOf("/")))})` : names[i]);
+    $("add-repo").replaceChildren(
+      group(`Repositories found on ${host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
+      group("Somewhere else", [new Option("Git address…", "")]),
+    );
+    $("add-repo").selectedIndex = 0;
+  }
   show();
 }
 
