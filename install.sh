@@ -11,10 +11,11 @@ set -euo pipefail
 
 repo=https://github.com/reyale/remote-command.git
 golang=golang:1.27
+self=${BASH_SOURCE[0]:-}
 
 # main is read whole before it runs, in case the download breaks off.
 main() {
-  local problems=() src go tmp= fetched=
+  local problems=() src= go tmp= fetched=
   [[ $(uname -s) == Linux ]] || problems+=("agentctl needs Linux.")
   [[ $(id -u) != 0 ]] || problems+=("Run this as the user who will own the agents, without sudo.")
   command -v git > /dev/null || problems+=("git is missing. Install it with your package manager.")
@@ -32,8 +33,11 @@ main() {
     exit 1
   fi
 
-  src=$(cd "$(dirname "${BASH_SOURCE[0]:-/}")" && pwd)
-  if [[ ! -f $src/go.mod || ! -d $src/cmd/agentctl ]]; then
+  if [[ -f $self && $self == *install.sh ]]; then
+    src=$(cd "$(dirname "$self")" && pwd)
+  fi
+  # Piped into bash, it is no file, and the current folder has nothing to do with it.
+  if [[ -z $src || ! -d $src/cmd/agentctl ]]; then
     tmp=$(mktemp -d)
     trap "rm -rf '$tmp'" EXIT
     src=$tmp/src
