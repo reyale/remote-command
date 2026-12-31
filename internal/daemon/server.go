@@ -252,6 +252,9 @@ func (d *Daemon) Handler() http.Handler {
 		v, err := d.Attach(r.Context(), name(r))
 		reply(w, v, err)
 	})
+	m.HandleFunc("POST /v1/agents/{name}/terminal", func(w http.ResponseWriter, r *http.Request) {
+		d.serveTerminal(w, r, name(r))
+	})
 	m.HandleFunc("GET /v1/agents/{name}/setup", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.SetupCommand(r.Context(), name(r), r.URL.Query().Get("auth"))
 		reply(w, v, err)

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -93,6 +94,8 @@ type Daemon struct {
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
+
+	terminals atomic.Int32 // open now
 
 	jobs    *jobs
 	mail    mail

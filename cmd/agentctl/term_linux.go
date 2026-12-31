@@ -50,3 +50,21 @@ func hideInput(fd uintptr) (restore func(), err error) {
 		setTermios(fd, old)
 	}, nil
 }
+
+// raw is t with every key passed on as it is, Ctrl-C too.
+func raw(t syscall.Termios) syscall.Termios {
+	t.Iflag &^= syscall.IGNBRK | syscall.BRKINT | syscall.PARMRK | syscall.ISTRIP | syscall.INLCR | syscall.IGNCR | syscall.ICRNL | syscall.IXON
+	t.Oflag &^= syscall.OPOST
+	t.Lflag &^= syscall.ECHO | syscall.ECHONL | syscall.ICANON | syscall.ISIG | syscall.IEXTEN
+	t.Cflag = t.Cflag&^(syscall.CSIZE|syscall.PARENB) | syscall.CS8
+	t.Cc[syscall.VMIN], t.Cc[syscall.VTIME] = 1, 0
+	return t
+}
+
+func windowSize(fd uintptr) (cols, rows uint16, err error) {
+	var s [4]uint16
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&s))); e != 0 {
+		return 0, 0, e
+	}
+	return s[1], s[0], nil
+}

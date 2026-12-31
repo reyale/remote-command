@@ -149,7 +149,7 @@ func (e dockerEngine) logs(ctx context.Context, name string) (string, error) {
 }
 
 func (e dockerEngine) attach(name string) []string {
-	return []string{"docker", "exec", "-it", e.d.cname(name), "tmux", "attach-session", "-t", "main"}
+	return append([]string{"docker", "exec", "-it", e.d.cname(name)}, attachCommand...)
 }
 
 func (e dockerEngine) activity(_ context.Context, r record) string { return e.d.activity(r) }

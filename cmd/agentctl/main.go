@@ -85,7 +85,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
 
 A node is a host or a Kubernetes cluster. An agent on another one is NODE/NAME, as
 in: agentctl off robo/blog
-On another host, add, setup and attach go over ssh, and paths are on that host.
+On another host, add and setup go over ssh, and paths are on that host.
 `
 
 func main() {
@@ -166,6 +166,8 @@ func run(args []string) error {
 			// This host manages it.
 		} else if h.Kind == "k8s" && cmd == "fetch" {
 			return fmt.Errorf("%s is managed by %s; run this there", node, h.Via)
+		} else if cmd == "attach" && canShow(c, h) {
+			return attachFar(c, name, rest[1:])
 		} else if h.Kind == "k8s" && (cmd == "add" || cmd == "setup" || cmd == "attach") {
 			// That host may know it by a shorter name.
 			return overSSH(h.Via, append([]string{cmd, strings.TrimPrefix(name, h.Via+".")}, rest[1:]...))
@@ -339,6 +341,17 @@ func doctor(c *api.Client) error {
 		return errors.New("1 thing needs attention")
 	}
 	return fmt.Errorf("%d things need attention", problems)
+}
+
+// canShow reports whether the host with an agent on h can pass its terminal on.
+func canShow(c *api.Client, h api.Node) bool {
+	if h.Via != "" {
+		var err error
+		if h, err = findNode(c, h.Via); err != nil {
+			return false
+		}
+	}
+	return h.Version != nil && h.Version.Protocol >= api.TerminalProtocol
 }
 
 func findNode(c *api.Client, name string) (api.Node, error) {

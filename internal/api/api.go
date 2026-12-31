@@ -326,6 +326,9 @@ type Node struct {
 	Outdated bool      `json:"outdated,omitempty"` // another linked host runs a newer one
 }
 
+// TerminalProtocol is the first protocol with which a host can show terminals.
+const TerminalProtocol = 2
+
 // Version is which agentctl a host runs.
 type Version struct {
 	Protocol int       `json:"protocol"` // how it talks with linked hosts; 0 for builds from before this was told

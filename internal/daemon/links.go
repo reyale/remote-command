@@ -976,6 +976,10 @@ func (l *links) forward(w http.ResponseWriter, r *http.Request, h linkedHost, pa
 		reply(w, nil, err)
 		return
 	}
+	if wantsTerminal(r) {
+		l.relay(w, r, h, path)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		reply(w, nil, badf("bad request: %v", err))
@@ -1096,12 +1100,14 @@ var nodeCalls = [][2]string{
 }
 
 // peerCalls is what linked hosts may ask of each other. Commands to run in a
-// terminal are left out: a host never runs a command line from another one.
+// terminal are left out: a host never runs a command line from another one. For
+// "/terminal" the host with the agent makes the command itself; see terminal.go.
 var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
 	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"}, {"PUT", "/image"},
 	{"POST", "/create"}, {"GET", "/signin"}, {"POST", "/signin"}, {"DELETE", "/signin"}, {"POST", "/signin/code"},
 	{"POST", "/move"}, {"GET", "/move"}, {"POST", "/job"}, {"GET", "/job"}, {"POST", "/message"},
+	{"POST", "/terminal"},
 }
 
 // moveCalls are what the host that an agent leaves asks of the one it goes to.
@@ -1178,10 +1184,7 @@ func (l *links) peerHandler() http.Handler {
 		reply(w, nil, l.drop(peerID(r)))
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Connections can outlive the key they were made with.
-		a, err := l.authority()
-		chain := r.TLS.VerifiedChains[0]
-		if err != nil || !l.active() || !chain[len(chain)-1].Equal(a.cert) || peerID(r) == "" {
+		if !l.proved(r) {
 			w.Header().Set("Connection", "close")
 			status(w, http.StatusForbidden, errNotLinked)
 			return
@@ -1194,6 +1197,17 @@ func (l *links) peerHandler() http.Handler {
 		}
 		m.ServeHTTP(w, r)
 	})
+}
+
+// proved reports whether the caller proved with its certificate that it is linked.
+// The key is looked up again, since connections can outlive the one they were made with.
+func (l *links) proved(r *http.Request) bool {
+	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+		return false
+	}
+	chain := r.TLS.VerifiedChains[0]
+	a, err := l.authority()
+	return err == nil && l.active() && chain[len(chain)-1].Equal(a.cert) && peerID(r) != ""
 }
 
 // peerID is the caller's host ID, as proved by its certificate.

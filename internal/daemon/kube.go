@@ -561,7 +561,7 @@ func (c *cluster) logs(ctx context.Context, name string) (string, error) {
 }
 
 func (c *cluster) attach(name string) []string {
-	argv := execArgs(c.pod(name), true, []string{"tmux", "attach-session", "-t", "main"})
+	argv := execArgs(c.pod(name), true, attachCommand)
 	argv[1] = "-it"
 	return append([]string{c.kubectl}, c.args(argv)...)
 }

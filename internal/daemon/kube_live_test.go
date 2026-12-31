@@ -112,6 +112,14 @@ func TestAgentsLifeInACluster(t *testing.T) {
 		return s.State == "done"
 	})
 	running("it runs after signing in")
+	f, err := commandLine(t, d).Terminal("k/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Send(api.FrameSize, api.Size(90, 30))
+	waitFor(t, f, "ready")
+	f.Close()
+	until(t, "the terminal that was cut is gone", 20*time.Second, func() bool { return sh("tmux list-clients; true") == "" })
 	if got := sh(`git -C "$AGENT_DIR" log --format=%s; id -u; ls /var/run/secrets 2>&1 | grep -c 'No such'`); !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "\n1") {
 		t.Errorf("inside: %q", got)
 	}

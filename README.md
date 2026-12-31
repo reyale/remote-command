@@ -163,9 +163,15 @@ sequenceDiagram
   R-)M: new status (multicast)
 ```
 
-Attaching is the exception. The daemon only says which command to run (`docker exec` or
-`kubectl exec` of `tmux attach`), and the command line runs it itself, over ssh if the
-agent is on another host. So a restart of the daemon does not end it.
+Attaching is the exception. To an agent of this host, the daemon only says which command to
+run (`docker exec` or `kubectl exec` of `tmux attach`), and the command line runs it itself.
+So a restart of the daemon does not end it.
+
+To an agent of another host, the same kind of call is turned into an open connection for keys
+and screen: from the command line to its own daemon, and on to the daemon with the agent,
+which runs its own `tmux attach` in the container. If a daemon on the way stops, the
+terminal closes and the agent carries on. Hosts with an older agentctl are reached over ssh
+instead.
 
 ### Inside an agent
 
@@ -227,7 +233,7 @@ Two channels, for two kinds of information:
 | | Announcements | Commands |
 | --- | --- | --- |
 | How | UDP multicast, every 5 seconds and after a change | HTTPS, directly to one host |
-| Carries | host name, ID, port and load; names, types, states and usage of agents | changes, logs, screens, settings, recipes, moves, messages |
+| Carries | host name, ID, port and load; names, types, states and usage of agents | changes, logs, screens, terminals, settings, recipes, moves, messages |
 | Protected | no: anyone on the network can read or fake it | encrypted, and both sides prove that they are linked |
 | Used for | finding hosts and showing news at once | everything that matters |
 
@@ -380,7 +386,7 @@ whether it can be tricked, but what it can reach when it is. Five rules follow f
 | Who | Can | Cannot |
 | --- | --- | --- |
 | You, on the command line | everything. The daemon's socket is open to your user only | |
-| A linked host | manage all agents, read the host's state, build images, link more hosts, change what linked hosts share: recipes, the website password, notifications | share a folder, or open a shell on the host: attaching from another host uses your ssh login |
+| A linked host | manage all agents and open their terminals, read the host's state, build images, link more hosts, change what linked hosts share: recipes, the website password, notifications | share a folder, or open a shell on the host |
 | The website | manage agents, type to them and answer their prompts, delete them | share a folder, write recipes, change where notifications go |
 | A token | see agents, turn them on and off, give them work, read a job's result | answer prompts, press keys, add, move or delete agents |
 | An agent | say what it is doing, list and message other agents | give the daemon commands, or claim to be another agent |
@@ -404,6 +410,11 @@ whether it can be tricked, but what it can reach when it is. Five rules follow f
 
 - **Between hosts:** TLS 1.3, with certificates on both sides from a key that only linked hosts
   have. Linking takes a code that works once, for 15 minutes.
+- **Terminals from other hosts** end inside the agent's container. The caller names an agent
+  and nothing else; the host with the agent makes the command itself and runs it without a
+  shell, so whatever is typed is typed in the container. Only linked hosts get one, not
+  the website or a token. Each is logged with the host it came from, and closes within
+  seconds if the link is taken away (`new-key`, or `leave`).
 - **Website:** HTTPS only, and connections from public addresses are dropped. Five wrong
   passwords lead to a wait of 15 minutes. Passwords, sessions and tokens are stored as hashes.
 - **Announcements** are neither encrypted nor signed. That is why they are only shown and
@@ -766,7 +777,7 @@ Then `agentctl ls` and the website show the agents of both, and commands take
 
 ```
 agentctl off robo/blog
-agentctl attach robo/blog      # attach, add and setup go over your ssh login
+agentctl attach robo/blog      # no ssh needed; only add and setup use your ssh login
 ```
 
 - Commands, limits, logs and the website password go directly between the two
