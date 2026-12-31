@@ -68,6 +68,7 @@ type linkState struct {
 // contact is what is known about a linked host right now.
 type contact struct {
 	status   string
+	version  api.Version
 	last     time.Time // last reply
 	agents   []api.Agent
 	rev      int64 // the host's own clock when it listed them
@@ -80,9 +81,10 @@ type contact struct {
 }
 
 type links struct {
-	d    *Daemon
-	path string
-	wake chan struct{}
+	d       *Daemon
+	path    string
+	version api.Version // what this host says it is
+	wake    chan struct{}
 
 	changing sync.Mutex // one join, leave or new key at a time
 
@@ -97,7 +99,7 @@ type links struct {
 }
 
 func openLinks(d *Daemon) (*links, error) {
-	l := &links{d: d, path: filepath.Join(d.cfg.Home, "links.json"), wake: make(chan struct{}, 1)}
+	l := &links{d: d, version: Version(), path: filepath.Join(d.cfg.Home, "links.json"), wake: make(chan struct{}, 1)}
 	l.reset()
 	b, err := os.ReadFile(l.path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -528,6 +530,7 @@ func (l *links) drop(id string) error {
 
 type checkMessage struct {
 	Host     linkedHost   `json:"host"` // address left out
+	Version  api.Version  `json:"version"`
 	Password webPassword  `json:"password"`
 	Notify   notifyTarget `json:"notify"`
 	Recipes  []recipeHead `json:"recipes"`
@@ -545,8 +548,8 @@ type checkMessage struct {
 
 func (l *links) greeting() checkMessage {
 	return checkMessage{
-		Host:     linkedHost{ID: l.id(), Name: l.d.node, Port: l.d.web.httpsPort()},
-		Password: l.d.web.password(), Notify: l.d.notify.target(), Others: l.known(),
+		Host:    linkedHost{ID: l.id(), Name: l.d.node, Port: l.d.web.httpsPort()},
+		Version: l.version, Password: l.d.web.password(), Notify: l.d.notify.target(), Others: l.known(),
 		Recipes: l.d.recipes.heads(),
 	}
 }
@@ -720,6 +723,10 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 		h.Name = m.Host.Name
 	}
 	l.learn(a.pem, h)
+	if m.Version = clean(m.Version); !compatible(l.version, m.Version) {
+		l.setIncompatible(h, m.Version)
+		return
+	}
 	l.hint(m.Others)
 	if err := l.d.web.adopt(m.Password, false); err != nil {
 		log.Printf("password from %s: %v", h.Name, err)
@@ -741,11 +748,36 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 		c = &contact{}
 		l.contacts[h.ID] = c
 	}
+	if c.version.Build != m.Version.Build && m.Version.Build != "" {
+		log.Printf("%s runs agentctl %s", h.Name, m.Version.Build)
+	}
+	c.version = m.Version
 	c.status, c.last, c.memoryMB, c.cpus, c.metrics = "online", time.Now(), m.MemoryMB, m.CPUs, m.Metrics
 	c.clusters = m.Clusters[:min(len(m.Clusters), maxLinked)]
 	if m.Error == "" && c.newer(m.Rev) {
 		c.agents, c.rev, c.updated, c.heard = m.Agents, m.Rev, c.last, 0
 	}
+}
+
+// setIncompatible keeps what was known of a host's agents, but as out of reach.
+func (l *links) setIncompatible(h linkedHost, v api.Version) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.state == nil {
+		return
+	}
+	if _, known := l.state.Hosts[h.ID]; !known {
+		return
+	}
+	c := l.contacts[h.ID]
+	if c == nil {
+		c = &contact{}
+		l.contacts[h.ID] = c
+	}
+	if c.status != statusIncompatible {
+		log.Printf("%s runs agentctl%s, which does not work with the one here", h.Name, buildNote(v))
+	}
+	c.status, c.version, c.last = statusIncompatible, v, time.Now()
 }
 
 var errNotLinked = errors.New("it is not linked with this host any more")
@@ -808,6 +840,9 @@ func (l *links) hosts() []api.Node {
 		l.mu.Lock()
 		if c := l.contacts[h.ID]; c != nil {
 			x.Status, x.LastSeen, x.Metrics = c.status, c.last, c.metrics
+			if v := c.version; c.status == "online" || c.status == statusIncompatible {
+				x.Version = &v
+			}
 		}
 		l.mu.Unlock()
 		if b.last.After(x.LastSeen) {
@@ -937,6 +972,10 @@ func (l *links) find(node string) (h linkedHost, self bool, err error) {
 
 // forward passes a call on to the host that owns the agent.
 func (l *links) forward(w http.ResponseWriter, r *http.Request, h linkedHost, path string) {
+	if err := l.refuses(h.ID, h.Name); err != nil {
+		reply(w, nil, err)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		reply(w, nil, badf("bad request: %v", err))
@@ -958,6 +997,10 @@ func (l *links) forward(w http.ResponseWriter, r *http.Request, h linkedHost, pa
 			err = fmt.Errorf("lost contact with %s; check the agent's state before trying again", h.Name)
 		}
 		status(w, http.StatusBadGateway, err)
+		return
+	}
+	if err := l.unknownCall(h, code); err != nil {
+		reply(w, nil, err)
 		return
 	}
 	if r.Method != "GET" && code == http.StatusOK {
@@ -1087,6 +1130,10 @@ func (l *links) peerHandler() http.Handler {
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		ip, _, _ = strings.Cut(ip, "%")
 		l.learn(a.pem, linkedHost{ID: peerID(r), Name: q.Host.Name, Addr: ip, Port: q.Host.Port})
+		if !compatible(l.version, q.Version) {
+			reply(w, checkMessage{Host: linkedHost{ID: l.id(), Name: l.d.node, Port: l.d.web.httpsPort()}, Version: l.version}, nil)
+			return
+		}
 		l.hint(q.Others)
 		if err := l.d.web.adopt(q.Password, false); err != nil {
 			log.Printf("password from %s: %v", q.Host.Name, err)
@@ -1138,6 +1185,12 @@ func (l *links) peerHandler() http.Handler {
 			w.Header().Set("Connection", "close")
 			status(w, http.StatusForbidden, errNotLinked)
 			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/v1/peer/") {
+			if err := l.refuses(peerID(r), "that host"); err != nil {
+				reply(w, nil, err)
+				return
+			}
 		}
 		m.ServeHTTP(w, r)
 	})

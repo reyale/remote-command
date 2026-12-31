@@ -250,7 +250,7 @@ func (s *discovery) Nodes(now time.Time) []api.Node {
 		return out[i].ID < out[j].ID
 	})
 	self := api.Node{ID: hex.EncodeToString(s.id[:]), Target: hex.EncodeToString(s.id[:]), Name: s.d.node, Self: true, Status: "this host",
-		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now, Metrics: s.d.sampler.metrics()}
+		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now, Metrics: s.d.sampler.metrics(), Version: &s.d.links.version}
 	for _, ip := range hostIPs() {
 		if ip.To4() != nil && !ip.IsLoopback() {
 			self.Address = ip.String()
@@ -261,7 +261,9 @@ func (s *discovery) Nodes(now time.Time) []api.Node {
 	for _, k := range s.d.clusters.list() {
 		nodes = append(nodes, k.cluster.node())
 	}
-	return slices.Concat(nodes, linked, theirs, out)
+	all := slices.Concat(nodes, linked, theirs, out)
+	markOutdated(all)
+	return all
 }
 
 // lowDisk reports whether the disk with agentctl's files is nearly full.

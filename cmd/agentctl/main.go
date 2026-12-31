@@ -81,6 +81,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl hosts forget NAME      take a host that is gone off the list
   agentctl hosts new-key          shut out all other hosts; link them again after
   agentctl daemon install | run
+  agentctl version                of this command; nodes shows every host's
 
 A node is a host or a Kubernetes cluster. An agent on another one is NODE/NAME, as
 in: agentctl off robo/blog
@@ -111,6 +112,10 @@ func run(args []string) error {
 	switch cmd {
 	case "ls":
 		return list(c)
+	case "version", "--version":
+		v := daemon.Version()
+		fmt.Printf("agentctl %s, protocol %d\n", cmp.Or(v.Build, "unknown"), v.Protocol)
+		return nil
 	case "daemon":
 		return daemonCmd(home, rest)
 	case "nodes":
@@ -309,6 +314,10 @@ func doctor(c *api.Client) error {
 			fmt.Printf("  --  This node is %s, so it was not checked\n", h.Status)
 		} else if err := c.Do("GET", "/v1/nodes/"+url.PathEscape(h.ID)+"/doctor", nil, &fs); err != nil {
 			fs = []api.Finding{{Text: "Could not check: " + err.Error()}}
+		}
+		if h.Outdated {
+			fs = append(fs, api.Finding{Text: "It runs an older agentctl than another linked host: " + cmp.Or(h.Version.Build, "unknown"),
+				Fix: "install the newer agentctl there, then: systemctl --user restart agentctl"})
 		}
 		for _, f := range fs {
 			mark := "ok"
@@ -712,7 +721,7 @@ func nodes(c *api.Client) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NODE\tKIND\tADDRESS\tSTATUS\tLAST SEEN")
+	fmt.Fprintln(w, "NODE\tKIND\tADDRESS\tSTATUS\tAGENTCTL\tLAST SEEN")
 	for _, h := range hs {
 		status, seen := h.Status, "now"
 		if h.Degraded {
@@ -730,9 +739,20 @@ func nodes(c *api.Client) error {
 		if h.Kind == "k8s" {
 			kind = "kubernetes"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", h.Name, kind, h.Address, status, seen)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", h.Name, kind, h.Address, status, version(h), seen)
 	}
 	return w.Flush()
+}
+
+func version(h api.Node) string {
+	if h.Version == nil {
+		return "-"
+	}
+	s := cmp.Or(h.Version.Build, "unknown")
+	if h.Outdated {
+		s += ", older"
+	}
+	return s
 }
 
 func hostCmd(c *api.Client, args []string) error {

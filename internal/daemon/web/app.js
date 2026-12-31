@@ -370,7 +370,7 @@ async function loadEvents() {
   const jobs = hosts.map(async (h) => {
     try {
       if (!h.self && h.status !== "online") throw new Error();
-      events.set(h.id, await call("GET", nodePath(h.id, "events")));
+      events.set(h.id, (await call("GET", nodePath(h.id, "events"))).map((e) => ({ ...e, node: e.node || e.host }))); // older hosts say host
     } catch {
       missing.push(h.name); // off, or runs a version without this
     }
@@ -577,6 +577,7 @@ function renderHealth(all) {
     const up = h.agents.filter((a) => a.state === "running").length;
     const facts = [h.kind === "k8s" ? `Kubernetes cluster${h.via ? ` on ${h.via}` : ""}` : h.self ? "This host" : "Linked host"];
     facts.push(h.agents.length ? (live ? `${up} of ${h.agents.length} agents running` : `${h.agents.length} agent${h.agents.length === 1 ? "" : "s"}`) : "no agents");
+    if (h.outdated) facts.push("runs an older agentctl");
     const last = new Date(h.last_seen);
     if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
     el.querySelector(".count").textContent = facts.join(" · ");

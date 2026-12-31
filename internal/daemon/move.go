@@ -172,7 +172,10 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 		if err != nil {
 			return fmt.Errorf("%s cannot be reached", h.Name)
 		}
-		return answer(h.Name, code, reply, v)
+		if err := self.links.unknownCall(h, code); err != nil {
+			return err
+		}
+		return answer(code, reply, v)
 	}
 	out.check = func(ctx context.Context, m luggage) (w welcome, err error) {
 		return w, call(ctx, "POST", "/expect", m, &w)
@@ -201,15 +204,13 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 		if err != nil {
 			return fmt.Errorf("lost contact with %s: %w", h.Name, err)
 		}
-		return answer(h.Name, resp.StatusCode, b, nil)
+		return answer(resp.StatusCode, b, nil)
 	}
 	return out, nil
 }
 
-func answer(host string, code int, b []byte, v any) error {
+func answer(code int, b []byte, v any) error {
 	switch {
-	case code == http.StatusNotFound || code == http.StatusMethodNotAllowed:
-		return badf("%s has an older agentctl that cannot take agents; update it first", host)
 	case code != http.StatusOK:
 		return badf("%s", message(b, code))
 	case v != nil:

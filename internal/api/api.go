@@ -322,6 +322,16 @@ type Node struct {
 	Degraded bool      `json:"degraded"` // low on disk
 	LastSeen time.Time `json:"last_seen"`
 	Metrics  *Metrics  `json:"metrics,omitempty"`
+	Version  *Version  `json:"version,omitempty"`  // while online; not for clusters
+	Outdated bool      `json:"outdated,omitempty"` // another linked host runs a newer one
+}
+
+// Version is which agentctl a host runs.
+type Version struct {
+	Protocol int       `json:"protocol"` // how it talks with linked hosts; 0 for builds from before this was told
+	Oldest   int       `json:"oldest"`   // the oldest protocol that it still works with
+	Build    string    `json:"build,omitempty"`
+	Time     time.Time `json:"time,omitzero"` // of the commit it was built from
 }
 
 // Metrics is how busy a node is.
@@ -476,6 +486,9 @@ func (c *Client) Do(method, path string, in, out any) error {
 	if resp.StatusCode >= 300 {
 		var e Error
 		if json.NewDecoder(resp.Body).Decode(&e) == nil && e.Message != "" {
+			if strings.HasPrefix(e.Message, "no such API call") {
+				return errors.New("the daemon still runs an older agentctl than this command; restart it with: systemctl --user restart agentctl")
+			}
 			return errors.New(e.Message)
 		}
 		return fmt.Errorf("daemon replied %s", resp.Status)

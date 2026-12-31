@@ -240,6 +240,25 @@ Two channels, for two kinds of information:
   hosts. They spread with those checks: each has a version, and the higher one wins. No
   host is in charge, so any may be asleep or off.
 
+### Different versions
+
+Hosts need not be updated at the same time. With every check they tell each other two things:
+which build they run, and the number of the protocol they speak, with the oldest one they still
+work with.
+
+| If the other host | Then |
+| --- | --- |
+| runs another build of the same or a compatible protocol | all works. A host behind the newest one online is marked as older in `agentctl nodes`, `agentctl doctor` and Health |
+| lacks a call, since it is older | the call fails, nothing is changed, and you are told which host to update |
+| speaks a protocol that is too old or too new | it is shown as `incompatible`. Neither sends the other commands or takes over its settings, until the older one is updated |
+
+New versions add calls and fields and keep the old ones, so the last case is for changes that
+cannot be made that way. Hosts from before this was told count as protocol 0. A cluster has no
+version of its own, since its host's daemon does the work.
+
+`agentctl version` shows the build of the command itself. To update a host, install the new
+program there and run `systemctl --user restart agentctl`; its agents keep running.
+
 ### How images work
 
 **Recipes are shared at once, images are made lazily.** A recipe is a few lines of text, so
@@ -343,7 +362,7 @@ under a name such as `golang-laptop`.
 | `internal/api` | the types and client that both sides share |
 | `internal/daemon/server.go`, `daemon.go`, `store.go` | the API, an agent's life, what is saved |
 | `internal/daemon/engine.go`, `docker.go`, `kube.go` | Docker and Kubernetes |
-| `internal/daemon/discovery.go`, `status.go`, `links.go` | announcements, linking, passing calls on |
+| `internal/daemon/discovery.go`, `status.go`, `links.go`, `version.go` | announcements, linking, passing calls on, versions |
 | `internal/daemon/web.go`, `web/`, `tokens.go`, `cert.go` | the website, tokens and certificates |
 | `internal/daemon/cluster.go`, `scout.go` | managing and finding clusters |
 | `internal/daemon/images.go`, `recipes.go` | building images, sharing recipes |

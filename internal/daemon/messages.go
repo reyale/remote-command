@@ -234,9 +234,6 @@ func (d *Daemon) sendMessage(ctx context.Context, r record, q msgCall) error {
 	}
 	w := &kept{code: http.StatusOK, header: http.Header{}}
 	d.links.d.clusterHandler().ServeHTTP(w, hq)
-	if w.code == http.StatusNotFound || w.code == http.StatusMethodNotAllowed {
-		return badf("%s has an older agentctl that cannot take messages", h.Name)
-	}
 	if w.code != http.StatusOK {
 		why := message(w.body.Bytes(), w.code)
 		if strings.HasPrefix(why, "lost contact") {
