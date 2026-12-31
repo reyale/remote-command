@@ -98,8 +98,8 @@ function render(list) {
     g.node = h;
     const live = h.self || h.status === "online";
     foldable(g, `node ${h.id}`, h.name);
-    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status);
-    g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
+    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status) + (h.outdated ? " · update available" : "");
+    g.querySelector(".state").className = `state ${h.error || !live ? "bad" : h.outdated ? "warn" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
     const m = live && h.metrics;
     const load = g.querySelector(".load");
@@ -536,10 +536,11 @@ function renderHealth(all) {
   const wrong = (h) => (h.error ? [h.error] : isLive(h) ? ((h.metrics || {}).conditions || []).map((c) => pressure[c] || c) : []);
   const bad = nodes.filter((h) => wrong(h).length).length;
   const off = nodes.filter((h) => !isLive(h)).length;
+  const old = nodes.filter((h) => h.outdated).length; // of agentctl; not known of hosts that are off
   $("unwell").hidden = !bad;
   $("unwell").textContent = bad;
   $("unwell").setAttribute("aria-label", `${bad} with a problem`);
-  $("verdict").textContent = (bad ? `${bad} of ${nodes.length} need${bad === 1 ? "s" : ""} attention` : off ? "Everything that is online is fine" : "Everything is fine") + (off ? ` · ${off} offline` : "");
+  $("verdict").textContent = (bad ? `${bad} of ${nodes.length} need${bad === 1 ? "s" : ""} attention` : old ? "" : off ? "Everything that is online is fine" : "Everything is fine") + (old ? `${bad ? " · " : ""}${old} host${old === 1 ? " needs" : "s need"} an update` : "") + (off ? ` · ${off} offline` : "");
   const list = $("health");
   while (list.children.length > nodes.length) list.lastChild.remove();
   nodes.forEach((h, i) => {
@@ -551,8 +552,8 @@ function renderHealth(all) {
     const link = el.querySelector("h3 a");
     if (link.textContent !== h.name) link.textContent = h.name;
     link.href = `#node/${encodeURIComponent(h.target || h.id)}`;
-    el.querySelector(".state").className = `state ${problems.length ? "bad" : live ? "good" : ""}`;
-    el.querySelector(".state span").textContent = problems.length ? "needs attention" : live ? "healthy" : h.status;
+    el.querySelector(".state").className = `state ${problems.length ? "bad" : h.outdated ? "warn" : live ? "good" : ""}`;
+    el.querySelector(".state span").textContent = problems.length ? "needs attention" : !live ? h.status : h.outdated ? "update available" : "healthy";
     el.querySelector(".wrong").textContent = problems.join(" · ");
     el.querySelector(".wrong").hidden = !problems.length;
     el.querySelector(".meters").hidden = !m;
@@ -577,7 +578,7 @@ function renderHealth(all) {
     const up = h.agents.filter((a) => a.state === "running").length;
     const facts = [h.kind === "k8s" ? `Kubernetes cluster${h.via ? ` on ${h.via}` : ""}` : h.self ? "This host" : "Linked host"];
     facts.push(h.agents.length ? (live ? `${up} of ${h.agents.length} agents running` : `${h.agents.length} agent${h.agents.length === 1 ? "" : "s"}`) : "no agents");
-    if (h.outdated) facts.push("runs an older agentctl");
+    if (h.version) facts.push(h.version.build ? `agentctl ${h.version.build}` : "unknown agentctl version");
     const last = new Date(h.last_seen);
     if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
     el.querySelector(".count").textContent = facts.join(" · ");
