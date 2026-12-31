@@ -100,12 +100,12 @@ func TestNotifications(t *testing.T) {
 	if err := d.notify.test(t.Context()); err == nil {
 		t.Error("tested while off")
 	}
-	d.notify.send("blog", "done") // goes nowhere while off
+	d.notify.send(d, "blog", "done") // is only listed while off
 	if err := d.notify.set(api.NotifySettings{URL: s.URL + "/mine", Token: "tk_x"}); err != nil {
 		t.Fatal(err)
 	}
 	go d.notify.run(t.Context())
-	d.notify.send("blog", "waiting")
+	d.notify.send(d, "blog", "waiting")
 	m := <-s.got
 	if m["topic"] != "mine" || m["title"] != d.host+"/blog is waiting for you" || m["priority"] != 4.0 || <-s.auth != "Bearer tk_x" {
 		t.Errorf("%v", m)
@@ -114,15 +114,39 @@ func TestNotifications(t *testing.T) {
 		t.Error("the topic and token can be read by others")
 	}
 	for range 3 * maxNotes {
-		d.notify.send("blog", "done")
+		d.notify.send(d, "blog", "done")
 	}
-	d.notify.send("other", "crash") // one noisy agent does not silence the rest
+	d.notify.send(d, "other", "crash") // one noisy agent does not silence the rest
 	n := 0
 	for m = <-s.got; m["title"] != d.host+"/other was turned off"; m = <-s.got {
 		n++
 	}
-	if n != maxNotes-1 {
+	if n != maxNotes-2 {
 		t.Errorf("sent %d", n)
+	}
+	// All of it is listed, the last one first, and still is after a restart.
+	again, err := openNotifier(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range [][]api.Event{d.notify.recent(), again.recent()} {
+		if len(l) != maxNotes+1 || l[0].Agent != "other" || l[0].Kind != "crash" || l[0].Target != d.links.id() || l[0].Host != d.host || l[maxNotes].Kind != "done" {
+			t.Errorf("%d events: %+v", len(l), l)
+		}
+	}
+	if d.notify.skip([]string{"nonsense"}) == nil {
+		t.Error("took a kind that does not exist")
+	}
+	if err := d.notify.skip([]string{"done"}); err != nil {
+		t.Fatal(err)
+	}
+	d.notify.send(d, "third", "done")
+	d.notify.send(d, "third", "error")
+	if m := <-s.got; m["title"] != d.host+"/third stopped" {
+		t.Errorf("sent what was to be skipped: %v", m)
+	}
+	if l := d.notify.recent(); l[1].Kind != "done" {
+		t.Errorf("not listed: %+v", l[1])
 	}
 	if err := d.notify.set(api.NotifySettings{}); err != nil || d.notify.target().Token != "" {
 		t.Error("turning it off kept the token")

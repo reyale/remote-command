@@ -75,7 +75,7 @@ function place(list, el, i) {
 function render(hosts) {
   places = hosts;
   const all = hosts.flatMap((h) =>
-    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, hostKind: h.kind, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
+    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, hostTarget: h.target || h.id, hostKind: h.kind, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
   );
   const keys = new Set(all.map((a) => a.key));
   const ids = new Set(hosts.map((h) => h.id));
@@ -127,6 +127,9 @@ function render(hosts) {
   const n = all.filter((a) => a.live && a.state === "running").length;
   const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
   $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
+  renderHealth(hosts, all);
+  renderNow(all);
+  arrive(all);
   document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
 }
 
@@ -201,6 +204,281 @@ function renderAgents(list, agents) {
   });
 }
 
+// The pages are #agents, #notifications and #health. #agent/WHERE/NAME opens one
+// agent; notifications on the phone lead there too.
+const pages = ["agents", "notifications", "health"];
+let page = "";
+let wanted = null; // the agent to open, once the agents are known
+const agentLink = (target, name) => `#agent/${encodeURIComponent(target)}/${encodeURIComponent(name)}`;
+
+function route() {
+  const [kind, ...rest] = location.hash.slice(1).split("/");
+  $("missing").hidden = true;
+  if (kind === "agent" && rest.length === 2) {
+    try {
+      wanted = { target: decodeURIComponent(rest[0]), name: decodeURIComponent(rest[1]) };
+    } catch {} // not one of our links
+    page = "agents";
+    history.replaceState(null, "", "#agents"); // so that a reload does not jump again, and the link works twice
+  } else {
+    page = pages.includes(kind) ? kind : "agents";
+    window.scrollTo(0, 0);
+  }
+}
+window.onhashchange = () => {
+  route();
+  if (!$("app").hidden) refresh();
+  showPage();
+};
+route();
+
+function showPage() {
+  for (const p of pages) {
+    $(`page-${p}`).hidden = p !== page;
+    const a = document.querySelector(`nav a[href="#${p}"]`);
+    if (p === page) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+}
+
+// arrive opens the wanted agent. If it has moved, that is the one of its name.
+function arrive(all) {
+  if (!wanted) return;
+  const { target, name } = wanted;
+  wanted = null;
+  const named = all.filter((a) => a.name === name);
+  const a = named.find((a) => a.hostTarget === target) || (named.length === 1 ? named[0] : null);
+  if (!a) {
+    $("missing").textContent = `The agent ${name} is not there any more.`;
+    $("missing").hidden = false;
+    return;
+  }
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  const el = cards.get(a.key);
+  for (const [x, key] of [[groups.get(a.hostID), `host ${a.hostID}`], [el, `agent ${a.key}`]]) {
+    if (!open.has(key)) x.querySelector(":scope > .fold .toggle").click();
+  }
+  showPage();
+  el.classList.add("found");
+  setTimeout(() => el.classList.remove("found"), 4000);
+  requestAnimationFrame(() => {
+    el.scrollIntoView({ block: "start" });
+    el.querySelector(".toggle").focus({ preventScroll: true });
+  });
+}
+
+const kinds = {
+  waiting: ["warn", "Waiting for you"],
+  done: ["good", "Done"],
+  error: ["bad", "Stopped by an error"],
+  crash: ["bad", "Kept crashing, so it was turned off"],
+};
+
+function ago(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return t.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+function eventRow({ target, host, agent, look, text, time, fresh }) {
+  const li = document.createElement("li");
+  const a = document.createElement("a");
+  const who = document.createElement("strong");
+  const state = document.createElement("span");
+  a.href = agentLink(target, agent);
+  who.textContent = `${host}/${agent}`;
+  a.append(who);
+  if (time) {
+    const t = document.createElement("time");
+    t.dateTime = time.toISOString();
+    t.title = time.toLocaleString();
+    t.textContent = ago(time);
+    a.append(t);
+  }
+  state.className = `state ${look}`;
+  state.append(document.createElement("i"), text);
+  a.append(state);
+  li.append(a);
+  li.classList.toggle("new", !!fresh);
+  return li;
+}
+
+// fill redraws a list only when it changed, so that a tap is not lost.
+function fill(list, rows, make) {
+  const now = JSON.stringify(rows);
+  if (list.drawn === now) return;
+  list.drawn = now;
+  list.replaceChildren(...rows.map(make));
+}
+
+function renderNow(all) {
+  const rows = all
+    .filter((a) => a.live && (["waiting for you", "stopped by an error"].includes(a.activity) || ["failed", "image build failed"].includes(a.state)))
+    .map((a) => ({ target: a.hostTarget, host: a.hostName, agent: a.name, look: looks[a.activity || a.state], text: a.activity || (a.state === "failed" ? "kept crashing" : a.state) }));
+  $("now").hidden = !rows.length;
+  fill($("now-list"), rows, eventRow);
+}
+
+const events = new Map(); // host ID -> its events, kept while it is offline
+let shownEvents = 10;
+let eventsDue = 0;
+let eventsBusy = false;
+// What was read is remembered by this browser only.
+let seen = Number(localStorage.getItem("seen") || 0);
+let seenBefore = seen; // what counts as new while the page is open
+
+async function loadEvents() {
+  const here = page === "notifications";
+  if (eventsBusy || (!here && Date.now() < eventsDue)) return renderEvents();
+  eventsBusy = true;
+  eventsDue = Date.now() + 15000;
+  const hosts = places.filter((h) => h.kind !== "k8s"); // a cluster's are with the host that manages it
+  const missing = [];
+  const jobs = hosts.map(async (h) => {
+    try {
+      if (!h.self && h.status !== "online") throw new Error();
+      events.set(h.id, await call("GET", hostPath(h.id, "events")));
+    } catch {
+      missing.push(h.name); // off, or runs a version without this
+    }
+  });
+  if (here) jobs.push(loadPush());
+  await Promise.all(jobs);
+  eventsBusy = false;
+  $("events-note").textContent = missing.length ? `Notifications from ${missing.join(", ")} may be missing: it can’t be reached or needs an update.` : "";
+  renderEvents();
+}
+
+function renderEvents() {
+  const all = [...events.values()].flat().map((e) => ({ ...e, time: new Date(e.time) })).sort((a, b) => b.time - a.time);
+  const newest = all.length ? +all[0].time : 0;
+  if (page === "notifications" && !document.hidden && newest > seen) {
+    seen = newest;
+    localStorage.setItem("seen", seen);
+  } else if (page !== "notifications") {
+    seenBefore = seen;
+  }
+  const unread = all.filter((e) => e.time > seen).length;
+  $("unread").hidden = !unread;
+  $("unread").textContent = unread > 99 ? "99+" : unread;
+  $("unread").setAttribute("aria-label", `${unread} new`);
+  if (page !== "notifications") return;
+  if (!all.length && !$("events-note").textContent) $("events-note").textContent = "Nothing yet. You will see here when an agent is done or needs you.";
+  const rows = all.slice(0, shownEvents).map((e) => ({ ...e, look: (kinds[e.kind] || [""])[0], text: (kinds[e.kind] || ["", e.kind])[1], fresh: e.time > seenBefore, ago: ago(e.time) }));
+  fill($("events"), rows, eventRow);
+  $("events-more").hidden = all.length <= shownEvents;
+}
+$("events-more").onclick = () => {
+  shownEvents += 50;
+  renderEvents();
+};
+
+let pushBusy = false;
+function renderPush(s) {
+  $("push-state").textContent = s.url ? "Notifications are sent to your phone through ntfy." : "Off. They need the free ntfy app, and hold only the names of the host and agent and what happened.";
+  $("push-on").hidden = !!s.url;
+  $("push-set").hidden = !s.url;
+  $("push-topic").textContent = s.url;
+  if (s.url) $("push-topic").href = s.url;
+  for (const c of $("push-kinds").querySelectorAll("input")) c.checked = !(s.skip || []).includes(c.value);
+}
+async function loadPush() {
+  if (pushBusy) return;
+  const s = await call("GET", "/v1/notify").catch(() => null);
+  if (s && !pushBusy) renderPush(s);
+}
+async function push(button, method, path, body, done) {
+  if (pushBusy) return;
+  pushBusy = true;
+  button.disabled = true;
+  $("push-note").classList.remove("error");
+  $("push-note").textContent = "";
+  try {
+    const s = await call(method, path, body);
+    if (s && "url" in s) renderPush(s);
+    $("push-note").textContent = done;
+  } catch (e) {
+    if (e instanceof SignedOut) showLogin();
+    $("push-note").textContent = e instanceof TypeError ? "Can’t reach this host." : e.message;
+    $("push-note").classList.add("error");
+  }
+  button.disabled = false;
+  pushBusy = false;
+  loadPush();
+}
+$("push-on").onclick = (e) => push(e.target, "POST", "/v1/notify/on", {}, "On. Now subscribe to the address above, then send a test.");
+$("push-test").onclick = (e) => push(e.target, "POST", "/v1/notify/test", {}, "Sent. It should be on your phone now.");
+$("push-kinds").onchange = () =>
+  push($("push-kinds"), "PUT", "/v1/notify/skip", { skip: [...$("push-kinds").querySelectorAll("input:not(:checked)")].map((c) => c.value) }, "Saved.");
+
+function renderHealth(hosts, all) {
+  const isLive = (h) => h.self || h.status === "online";
+  const wrong = (h) => (h.error ? [h.error] : isLive(h) ? ((h.metrics || {}).conditions || []).map((c) => pressure[c] || c) : []);
+  const bad = hosts.filter((h) => wrong(h).length).length;
+  const off = hosts.filter((h) => !isLive(h)).length;
+  $("unwell").hidden = !bad;
+  $("unwell").textContent = bad;
+  $("unwell").setAttribute("aria-label", `${bad} with a problem`);
+  $("verdict").textContent = (bad ? `${bad} of ${hosts.length} need${bad === 1 ? "s" : ""} attention` : off ? "Everything that is online is fine" : "Everything is fine") + (off ? ` · ${off} offline` : "");
+  const list = $("health");
+  while (list.children.length > hosts.length) list.lastChild.remove();
+  hosts.forEach((h, i) => {
+    let el = list.children[i];
+    if (!el) list.append((el = $("place").content.firstElementChild.cloneNode(true)));
+    const live = isLive(h);
+    const problems = wrong(h);
+    const m = live && h.metrics;
+    el.querySelector("h3").textContent = h.name;
+    el.querySelector(".state").className = `state ${problems.length ? "bad" : live ? "good" : ""}`;
+    el.querySelector(".state span").textContent = problems.length ? "needs attention" : live ? "healthy" : h.status;
+    el.querySelector(".wrong").textContent = problems.join(" · ");
+    el.querySelector(".wrong").hidden = !problems.length;
+    el.querySelector(".meters").hidden = !m;
+    const meter = (is, percent, text, over) => {
+      const x = el.querySelector(`[data-is="${is}"]`);
+      x.hidden = percent === null;
+      if (percent === null) return;
+      const p = Math.max(0, Math.min(100, percent));
+      const track = x.querySelector(".bar-track");
+      track.setAttribute("aria-valuenow", Math.round(p));
+      track.setAttribute("aria-valuetext", text);
+      track.firstElementChild.style.width = `${p}%`;
+      x.querySelector(".value").textContent = text;
+      x.classList.toggle("over", over);
+    };
+    if (m) {
+      const has = (c) => (m.conditions || []).includes(c);
+      meter("cpu", m.cpu_percent, `${Math.round(m.cpu_percent)}% of ${h.cpus} CPUs`, has("CPUPressure"));
+      meter("memory", m.memory_mb ? (100 * m.memory_used_mb) / m.memory_mb : 0, `${gb(m.memory_used_mb)} of ${gb(m.memory_mb)} GB`, has("MemoryPressure"));
+      meter("disk", h.kind === "k8s" ? null : m.disk_percent, `${Math.round(m.disk_percent)}% full`, has("DiskPressure"));
+    }
+    const up = h.agents.filter((a) => a.state === "running").length;
+    const facts = [h.kind === "k8s" ? `Kubernetes cluster${h.via ? ` on ${h.via}` : ""}` : h.self ? "This host" : "Linked host"];
+    facts.push(h.agents.length ? (live ? `${up} of ${h.agents.length} agents running` : `${h.agents.length} agent${h.agents.length === 1 ? "" : "s"}`) : "no agents");
+    const last = new Date(h.last_seen);
+    if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
+    el.querySelector(".count").textContent = facts.join(" · ");
+    const using = all
+      .filter((a) => a.hostID === h.id && live && a.used_memory_mb)
+      .sort((a, b) => b.used_memory_mb - a.used_memory_mb)
+      .map((a) => ({ target: a.hostTarget, name: a.name, cpus: `${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus}`, memory: `${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB` }));
+    el.querySelector("table").hidden = !using.length;
+    fill(el.querySelector("tbody"), using, (u) => {
+      const tr = document.createElement("tr");
+      const a = Object.assign(document.createElement("a"), { href: agentLink(u.target, u.name), textContent: u.name });
+      const cells = [a, u.cpus, u.memory].map((c) => {
+        const td = document.createElement("td");
+        td.append(c);
+        return td;
+      });
+      tr.append(...cells);
+      return tr;
+    });
+  });
+}
+
 function renderHosts(hosts) {
   $("others").hidden = hosts.length === 0;
   $("hosts").replaceChildren(
@@ -230,6 +508,8 @@ async function refresh() {
     $("banner").hidden = true;
     $("login").hidden = true;
     $("app").hidden = false;
+    showPage();
+    loadEvents();
   } catch (e) {
     if (mine !== epoch) return;
     if (e instanceof SignedOut) return showLogin();

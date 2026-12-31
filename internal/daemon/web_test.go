@@ -75,7 +75,8 @@ func TestWebNeedsSignIn(t *testing.T) {
 	_, url, client := site(t)
 	c := client()
 	for _, x := range [][2]string{
-		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"},
+		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"}, {"GET", "/v1/notify"}, {"PUT", "/v1/notify/skip"},
+		{"POST", "/v1/notify/on"}, {"POST", "/v1/notify/test"}, {"GET", "/v1/hosts/magus/events"},
 		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
 		{"POST", "/v1/agents/a/input"}, {"POST", "/v1/hosts/magus/agents/a/input"},
 		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
@@ -112,11 +113,34 @@ func TestWebHidesOwnerOnlyCalls(t *testing.T) {
 		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/hosts/magus"},
 		{"DELETE", "/v1/hosts/magus/agents/a"}, {"POST", "/v1/peer/check"},
 		{"GET", "/v1/agents/a/purge"}, {"POST", "/v1/agents/a/purge"}, {"GET", "/v1/doctor"},
-		{"GET", "/v1/notify"}, {"PUT", "/v1/notify"}, {"POST", "/v1/notify/test"},
+		{"PUT", "/v1/notify"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 404 && code != 405 {
 			t.Errorf("%s %s is reachable from the website: %d", x[0], x[1], code)
 		}
+	}
+}
+
+func TestWebNotifications(t *testing.T) {
+	w, url, client := site(t)
+	c := client()
+	signIn(t, c, url, testPassword)
+	w.d.notify.send(w.d, "blog", "done")
+	host := url + "/v1/hosts/" + w.d.links.id()
+	if code, body := send(t, c, "GET", host+"/events", ""); code != 200 || !strings.Contains(body, `"agent":"blog"`) {
+		t.Errorf("%d %s", code, body)
+	}
+	if code, _ := send(t, c, "PUT", url+"/v1/notify/skip", `{"skip":["done"]}`); code != 200 {
+		t.Errorf("choosing: %d", code)
+	}
+	for range 2 { // the second time it keeps the topic
+		before := w.d.notify.target().URL
+		if code, body := send(t, c, "POST", url+"/v1/notify/on", "{}"); code != 200 || before != "" && !strings.Contains(body, before) {
+			t.Errorf("turning on: %d %s", code, body)
+		}
+	}
+	if code, body := send(t, c, "GET", url+"/v1/notify", ""); code != 200 || !strings.Contains(body, `"skip":["done"]`) || !strings.Contains(body, "https://ntfy.sh/agentctl-") {
+		t.Errorf("%d %s", code, body)
 	}
 }
 

@@ -849,6 +849,9 @@ func notify(c *api.Client, args []string) error {
 		return nil
 	}
 	fmt.Println("Notifications go to:", s.URL)
+	if len(s.Skip) > 0 {
+		fmt.Println("Not sent, as chosen on the website:", strings.Join(s.Skip, ", "))
+	}
 	fmt.Println("Subscribe to that topic in the ntfy app, then try: agentctl notify test")
 	fmt.Println("Without an access token, anyone who knows the topic can read them, so keep it to yourself.")
 	return nil

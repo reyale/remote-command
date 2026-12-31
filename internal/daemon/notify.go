@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,18 +23,30 @@ import (
 	"github.com/reyale/remote-command/internal/api"
 )
 
+// maxEvents is how many events a host keeps for the website.
+const maxEvents = 200
+
 // maxNotes is how many notifications one agent can cause in an hour, since it
 // can write its own activity file. ntfy.sh allows 250 a day in total.
 const maxNotes = 20
 
 // notifyTarget is shared by linked hosts. The higher version wins.
 type notifyTarget struct {
-	URL     string `json:"url,omitempty"`
-	Token   string `json:"token,omitempty"`
-	Version int64  `json:"version"`
+	URL     string   `json:"url,omitempty"`
+	Token   string   `json:"token,omitempty"`
+	Skip    []string `json:"skip,omitempty"`
+	Version int64    `json:"version"`
 }
 
-type note struct{ agent, event string }
+// order decides between two changes that were made at the same time.
+func (t notifyTarget) order() string {
+	return t.URL + " " + t.Token + " " + strings.Join(t.Skip, ",")
+}
+
+type note struct {
+	agent, event string // agent as in the command line
+	link         string // to the agent on the website, if that is on
+}
 
 // notifier sends notifications to an ntfy topic. They hold the agent's name and
 // what happened, but nothing of its conversation.
@@ -43,9 +56,10 @@ type notifier struct {
 	client *http.Client
 	queue  chan note
 
-	mu   sync.Mutex
-	to   notifyTarget
-	sent map[string][]time.Time
+	mu     sync.Mutex
+	to     notifyTarget
+	sent   map[string][]time.Time
+	events []api.Event // oldest first
 }
 
 func openNotifier(d *Daemon) (*notifier, error) {
@@ -55,6 +69,12 @@ func openNotifier(d *Daemon) (*notifier, error) {
 			return http.ErrUseLastResponse // the topic and token are for this server only
 		}},
 	}
+	if b, err := os.ReadFile(n.eventsPath()); err == nil {
+		if err := json.Unmarshal(b, &n.events); err != nil {
+			log.Printf("the list of past notifications is damaged, so it starts anew: %v", err)
+			n.events = nil
+		}
+	}
 	b, err := os.ReadFile(n.path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return n, nil
@@ -63,6 +83,41 @@ func openNotifier(d *Daemon) (*notifier, error) {
 		return nil, err
 	}
 	return n, json.Unmarshal(b, &n.to)
+}
+
+func (n *notifier) eventsPath() string { return filepath.Join(n.d.cfg.Home, "events.json") }
+
+// recent returns the events that this host knows of, newest first.
+func (n *notifier) recent() []api.Event {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	out := slices.Clone(n.events)
+	slices.Reverse(out)
+	return slices.Concat([]api.Event{}, out)
+}
+
+func (n *notifier) settings() api.NotifySettings {
+	t := n.target()
+	return api.NotifySettings{URL: t.URL, Skip: t.Skip}
+}
+
+// skip changes which kinds of event are sent, here and on linked hosts.
+func (n *notifier) skip(kinds []string) error {
+	for _, k := range kinds {
+		if !slices.Contains(api.NotifyKinds, k) {
+			return badf("no kind of notification called %q", k)
+		}
+	}
+	n.mu.Lock()
+	t := n.to
+	t.Skip = slices.Compact(slices.Sorted(slices.Values(kinds)))
+	t.Version++
+	err := n.keep(t)
+	n.mu.Unlock()
+	if err == nil {
+		n.d.links.poke()
+	}
+	return err
 }
 
 func (n *notifier) target() notifyTarget {
@@ -125,7 +180,7 @@ func (n *notifier) set(q api.NotifySettings) error {
 		t.Token = ""
 	}
 	n.mu.Lock()
-	t.Version = n.to.Version + 1
+	t.Version, t.Skip = n.to.Version+1, n.to.Skip
 	err := n.keep(t)
 	n.mu.Unlock()
 	if err == nil {
@@ -147,7 +202,7 @@ func (n *notifier) adopt(t notifyTarget, joining bool) error {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	newer := t.Version > n.to.Version || t.Version == n.to.Version && t.URL+" "+t.Token > n.to.URL+" "+n.to.Token
+	newer := t.Version > n.to.Version || t.Version == n.to.Version && t.order() > n.to.order()
 	if joining {
 		newer = t.Version > 0
 	}
@@ -157,13 +212,16 @@ func (n *notifier) adopt(t notifyTarget, joining bool) error {
 	return n.keep(t)
 }
 
-// send queues a notification. It never waits.
-func (n *notifier) send(agent, event string) {
+// send keeps an event of an agent of d and queues a notification of it. It never
+// waits for the network.
+func (n *notifier) send(d *Daemon, name, event string) {
+	agent, target := d.label(name), n.d.links.id()
+	if d.cluster != nil {
+		target += "/" + d.host
+	}
+	link := n.d.web.link("agent/" + url.PathEscape(target) + "/" + url.PathEscape(name))
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.to.URL == "" {
-		return
-	}
 	var recent []time.Time
 	for _, t := range n.sent[agent] {
 		if time.Since(t) < time.Hour {
@@ -174,12 +232,24 @@ func (n *notifier) send(agent, event string) {
 	if len(recent) >= maxNotes {
 		return
 	}
+	n.sent[agent] = append(recent, time.Now())
+	if len(recent)+1 == maxNotes {
+		log.Printf("%s: %d notifications in an hour; no more until that slows down", agent, maxNotes)
+	}
+	n.events = append(n.events, api.Event{Time: time.Now(), Target: target, Host: d.host, Agent: name, Kind: event})
+	n.events = slices.Clone(n.events[max(0, len(n.events)-maxEvents):])
+	b, err := json.Marshal(n.events)
+	if err == nil {
+		err = writeFile(n.eventsPath(), b)
+	}
+	if err != nil {
+		log.Printf("keeping the list of notifications: %v", err)
+	}
+	if n.to.URL == "" || slices.Contains(n.to.Skip, event) {
+		return
+	}
 	select {
-	case n.queue <- note{agent, event}:
-		n.sent[agent] = append(recent, time.Now())
-		if len(recent)+1 == maxNotes {
-			log.Printf("%s: %d notifications in an hour; no more until that slows down", agent, maxNotes)
-		}
+	case n.queue <- note{agent, event, link}:
 	default:
 	}
 }
@@ -233,9 +303,10 @@ func (n *notifier) post(ctx context.Context, x note) error {
 		Message  string   `json:"message"`
 		Priority int      `json:"priority"`
 		Tags     []string `json:"tags"`
+		Click    string   `json:"click,omitempty"`
 	}
 	who := n.d.host + "/" + x.agent
-	m := message{topic, who, "", 3, nil}
+	m := message{Topic: topic, Title: who, Priority: 3, Click: x.link}
 	switch x.event {
 	case "waiting":
 		m.Title, m.Message, m.Priority, m.Tags = who+" is waiting for you", "It asked something and needs your answer to go on.", 4, []string{"raised_hand"}

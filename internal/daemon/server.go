@@ -148,18 +148,12 @@ func (d *Daemon) localHandler() http.Handler {
 	m.HandleFunc("DELETE /v1/hosts/{host}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, d.links.forget(r.PathValue("host")))
 	})
-	m.HandleFunc("GET /v1/notify", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, api.NotifySettings{URL: d.notify.target().URL}, nil)
-	})
 	m.HandleFunc("PUT /v1/notify", func(w http.ResponseWriter, r *http.Request) {
 		q, err := decode[api.NotifySettings](r)
 		if err == nil {
 			err = d.notify.set(q)
 		}
-		reply(w, api.NotifySettings{URL: d.notify.target().URL}, err)
-	})
-	m.HandleFunc("POST /v1/notify/test", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, nil, d.notify.test(r.Context()))
+		reply(w, d.notify.settings(), err)
 	})
 	m.HandleFunc("GET /v1/clusters", func(w http.ResponseWriter, r *http.Request) {
 		out := []api.Cluster{}
@@ -402,6 +396,29 @@ func (d *Daemon) Handler() http.Handler {
 			err = d.Purge(bg(r), name(r), q.Check)
 		}
 		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/notify", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.notify.settings(), nil)
+	})
+	m.HandleFunc("POST /v1/notify/on", func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		if d.notify.target().URL == "" {
+			err = d.notify.set(api.NotifySettings{URL: "https://ntfy.sh"})
+		}
+		reply(w, d.notify.settings(), err)
+	})
+	m.HandleFunc("PUT /v1/notify/skip", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.NotifySkip](r)
+		if err == nil {
+			err = d.notify.skip(q.Skip)
+		}
+		reply(w, d.notify.settings(), err)
+	})
+	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.notify.recent(), nil)
+	})
+	m.HandleFunc("POST /v1/notify/test", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.notify.test(r.Context()))
 	})
 	m.HandleFunc("GET /v1/doctor", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.Doctor(r.Context()), nil)

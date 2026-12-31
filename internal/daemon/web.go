@@ -302,6 +302,14 @@ func (w *website) Status() api.WebStatus {
 	return s
 }
 
+// link is the address of one of the website's pages, empty if the site is off.
+func (w *website) link(page string) string {
+	if s := w.Status(); s.On {
+		return s.URLs[0] + "/#" + page
+	}
+	return ""
+}
+
 func tokenHash(t string) string {
 	h := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(h[:])
@@ -397,7 +405,8 @@ func (w *website) logout(rw http.ResponseWriter, r *http.Request) {
 }
 
 // webCalls is the part of the API that the website may use. Sharing folders with
-// agents is left to the command line on purpose.
+// agents and sending notifications to another address are left to the command
+// line on purpose.
 var webCalls = []string{
 	"GET /v1/agents",
 	"GET /v1/hosts",
@@ -416,6 +425,11 @@ var webCalls = []string{
 	"PUT /v1/hosts/{host}/agents/{name}/limits",
 	"GET /v1/hosts/{host}/agents/{name}/logs",
 	"POST /v1/hosts/{host}/agents/{name}/input",
+	"GET /v1/hosts/{host}/events",
+	"GET /v1/notify",
+	"POST /v1/notify/on",
+	"POST /v1/notify/test",
+	"PUT /v1/notify/skip",
 	"GET /v1/hosts/{host}/repos",
 	"GET /v1/hosts/{host}/origin",
 	"GET /v1/hosts/{host}/images",

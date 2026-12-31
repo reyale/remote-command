@@ -159,8 +159,8 @@ agentctl notify off
 
 You get a message when a prompt goes unanswered for a few seconds, when work that
 took over a minute is done, when an error ends it, and when any agent keeps
-crashing. Messages hold the host's and agent's names and what happened, nothing
-from the conversation. On ntfy.sh, anyone who knows the topic can read them. Your
+crashing. Messages hold the host's and agent's names, what happened and a link to
+the agent on the website, nothing from the conversation. On ntfy.sh, anyone who knows the topic can read them. Your
 own server works too: `agentctl notify https://ntfy.example.com/agents --token`.
 The setting is shared with linked hosts.
 
@@ -177,7 +177,12 @@ agentctl web               # show its addresses and certificate fingerprint
 agentctl web off
 ```
 
-It lists the agents and can turn them on or off, restart them, change their
+It has three pages. Notifications lists what your agents finished, asked or ran into,
+with a link to each agent, and chooses what is sent to your phone. Tapping a message
+on the phone opens the agent too. Health shows how busy each host and cluster is and
+which agents use the most.
+
+Agents lists the agents and can turn them on or off, restart them, change their
 limits or image, and switch between a Claude agent's conversations. Screen shows an
 agent's terminal and lets you type into it and answer its prompts, so whoever has
 the password can tell your agents what to do. Images shows what is built on each host,

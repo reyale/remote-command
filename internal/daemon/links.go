@@ -1031,6 +1031,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 var hostCalls = [][2]string{
 	{"GET", "/doctor"}, {"GET", "/repos"}, {"GET", "/images"}, {"GET", "/images/{image}"},
 	{"POST", "/images/{image}/build"}, {"GET", "/images/{image}/log"},
+	{"GET", "/events"},
 }
 
 // peerCalls is what linked hosts may ask of each other. Commands to run in a

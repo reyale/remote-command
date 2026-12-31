@@ -766,7 +766,7 @@ func (d *Daemon) fail(ctx context.Context, name string) error {
 		return nil
 	}
 	log.Printf("%s keeps crashing; stopping it", name)
-	d.notify.send(d.label(name), "crash")
+	d.notify.send(d, name, "crash")
 	r.Failed = true
 	if err := d.store.put(r); err != nil {
 		return err

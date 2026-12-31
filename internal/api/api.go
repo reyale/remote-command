@@ -85,8 +85,27 @@ type InputReply struct {
 
 // NotifySettings say where notifications go. The token is never sent back.
 type NotifySettings struct {
-	URL   string `json:"url"` // server and topic, empty if off
-	Token string `json:"token,omitempty"`
+	URL   string   `json:"url"` // server and topic, empty if off
+	Token string   `json:"token,omitempty"`
+	Skip  []string `json:"skip,omitempty"` // kinds of Event that are not sent; ignored when setting the address
+}
+
+// NotifyKinds are the kinds of Event.
+var NotifyKinds = []string{"waiting", "done", "error", "crash"}
+
+// NotifySkip says which kinds of Event not to send to the phone.
+type NotifySkip struct {
+	Skip []string `json:"skip"`
+}
+
+// Event is something an agent's owner may want to know. Hosts keep their latest
+// ones, also those that were not sent anywhere.
+type Event struct {
+	Time   time.Time `json:"time"`
+	Target string    `json:"target"` // Host.Target of where the agent was
+	Host   string    `json:"host"`
+	Agent  string    `json:"agent"`
+	Kind   string    `json:"kind"`
 }
 
 type AddRequest struct {

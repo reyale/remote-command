@@ -111,7 +111,7 @@ func (d *Daemon) watchActivity(ctx context.Context) {
 			}
 			was := t.word
 			if event := t.next(word, time.Now()); event != "" {
-				d.notify.send(d.label(r.Name), event)
+				d.notify.send(d, r.Name, event)
 			}
 			changed = changed || activities[was] != activities[word]
 		}

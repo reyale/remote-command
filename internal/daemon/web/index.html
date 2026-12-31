@@ -29,10 +29,51 @@
     <button id="logout" class="quiet">Sign out</button>
   </header>
   <p id="banner" class="error" role="alert" hidden></p>
-  <main>
+  <nav aria-label="Pages">
+    <a href="#agents">Agents</a>
+    <a href="#notifications">Notifications<span id="unread" hidden></span></a>
+    <a href="#health">Health<span id="unwell" hidden></span></a>
+  </nav>
+  <main id="page-agents">
+    <p id="missing" role="status" hidden></p>
     <div id="groups"></div>
+  </main>
+  <main id="page-notifications" hidden>
+    <section id="now" hidden>
+      <h2>Needs you now</h2>
+      <ul class="events" id="now-list"></ul>
+    </section>
+    <section>
+      <h2>Recent</h2>
+      <p class="hint" id="events-note" role="status"></p>
+      <ul class="events" id="events"></ul>
+      <button id="events-more" hidden>Show more</button>
+    </section>
+    <section id="push">
+      <h2>On your phone</h2>
+      <p id="push-state"></p>
+      <button class="primary" id="push-on" hidden>Turn on</button>
+      <div id="push-set" hidden>
+        <p class="hint">Open this in the ntfy app or a browser to subscribe. Anyone who knows it can read your notifications.</p>
+        <a id="push-topic" target="_blank" rel="noopener noreferrer"></a>
+        <fieldset id="push-kinds">
+          <legend>Send these, from all linked hosts</legend>
+          <label class="check"><input type="checkbox" value="waiting"> <span>An agent is waiting for you</span></label>
+          <label class="check"><input type="checkbox" value="done"> <span>An agent is done</span></label>
+          <label class="check"><input type="checkbox" value="error"> <span>An error stopped an agent</span></label>
+          <label class="check"><input type="checkbox" value="crash"> <span>An agent kept crashing</span></label>
+        </fieldset>
+        <button id="push-test">Send a test</button>
+      </div>
+      <p id="push-note" role="status"></p>
+    </section>
+  </main>
+  <main id="page-health" hidden>
+    <p id="verdict"></p>
+    <ul id="health"></ul>
     <section id="others" hidden>
       <h2>Other hosts on this network</h2>
+      <p class="hint">These run agentctl but are not linked to this host.</p>
       <ul id="hosts"></ul>
     </section>
   </main>
@@ -51,6 +92,23 @@
       <div class="more"><button class="add">Add agent</button><button class="images">Images</button></div>
     </div>
   </section>
+</template>
+
+<template id="place">
+  <li class="place">
+    <div class="top"><h3></h3><span class="state"><i></i><span></span></span></div>
+    <p class="wrong" hidden></p>
+    <div class="meters">
+      <div class="meter" data-is="cpu"><span>CPU</span><div class="bar-track" role="meter" aria-label="CPU" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="value"></span></div>
+      <div class="meter" data-is="memory"><span>Memory</span><div class="bar-track" role="meter" aria-label="Memory" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="value"></span></div>
+      <div class="meter" data-is="disk"><span>Disk</span><div class="bar-track" role="meter" aria-label="Disk" aria-valuemin="0" aria-valuemax="100"><i></i></div><span class="value"></span></div>
+    </div>
+    <p class="count"></p>
+    <table hidden>
+      <thead><tr><th scope="col">Agent</th><th scope="col">CPUs</th><th scope="col">Memory</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </li>
 </template>
 
 <template id="agent">
