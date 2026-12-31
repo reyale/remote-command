@@ -17,7 +17,7 @@ and Kubernetes clusters, and manages them all as one.
 
 **How it is built:** [Architecture](#architecture)
 
-**Using it:** [Install](#install) · [Use](#use) · [Kubernetes](#kubernetes) ·
+**Using it:** [Install](#install) · [Use](#use) · [Images](#images) · [Kubernetes](#kubernetes) ·
 [Moving an agent](#moving-an-agent) · [Website](#website) · [Notifications](#notifications) ·
 [One-off jobs](#one-off-jobs) · [Messages between agents](#messages-between-agents) ·
 [REST API](#rest-api-for-your-own-programs) · [Other hosts](#other-hosts) ·
@@ -210,7 +210,72 @@ Two channels, for two kinds of information:
 - The password, the notification settings and the recipes are the same on all linked
   hosts. They spread with those checks: each has a version, and the higher one wins. No
   host is in charge, so any may be asleep or off.
-- Images are not sent between hosts. Each host builds them from the recipe.
+
+### How images work
+
+**Recipes are shared at once, images are made lazily.** A recipe is a few lines of text, so
+every linked host that is online gets it within seconds. An image is over a gigabyte, so a node gets one only
+when an agent there needs it. Saving a recipe builds nothing, and a node that never runs such
+an agent never has the image.
+
+```mermaid
+flowchart LR
+  need[An agent starts,<br>restarts or moves in] -->|image is<br>up to date| start[Start the agent]
+  need -->|missing or<br>out of date| build[Host builds it<br>from the recipe]
+  build -->|node is a host| start
+  build -->|node is a<br>cluster| push[Host pushes it<br>to the registry]
+  push --> pull[Kubernetes<br>pulls it] --> start
+```
+
+**What counts as out of date.** An image carries two labels: the hash of its recipe, and the ID
+of the standard image it was built on. The host compares them each time, and builds if
+
+- there is no image yet,
+- the recipe has changed since, on this host or a linked one, or
+- the standard image is newer, after `agentctl image update`.
+
+So one edit reaches every node, but each rebuilds only at the next start or restart of an agent
+that uses it. Agents that are running are never touched by a new recipe or image.
+
+**While it builds.** An agent that is being restarted keeps running until the new image is there,
+and one that moves keeps working where it was. If the build fails, the agent uses its older image
+if there is one. A host builds one image at a time.
+
+**The bridge to Kubernetes.** A cluster has no agentctl daemon, and its machines cannot see the
+images in a host's Docker. A registry that both can reach joins the two:
+
+```mermaid
+flowchart LR
+  subgraph host[Host that manages the cluster]
+    recipe[Recipe] -->|docker build| image[Image<br>in Docker]
+  end
+  image -->|docker push,<br>missing layers only| reg[(Registry)]
+  subgraph k8s[Kubernetes cluster]
+    pod[Agent's pod]
+  end
+  reg -->|pull, by the<br>cluster's machines| pod
+```
+
+1. The host that manages the cluster does the work, with the same recipes and the same check as
+   for its own agents. If it already has the image for itself, that one is used.
+2. It pushes the image as `REGISTRY/agentctl:ID`, where ID comes from the image's content. A new
+   build therefore gets a new name, and a pod never gets another image than the one meant for it.
+   Docker sends only the layers that the registry lacks.
+3. It names that image in the agent's StatefulSet, and Kubernetes pulls it.
+
+The standard image goes the same way, the first time an agent in the cluster needs it. agentctl
+finds the registry by itself if the cluster advertises one, as k3d does; otherwise you give it
+with `--registry`. Host and cluster may know it by different addresses.
+
+**What is not lazy or automatic**
+
+- The standard image. Its Dockerfile is part of the program, and you build it on each host with
+  `agentctl image update`.
+- Cleaning up a registry. A host deletes images that a newer build replaced, once no agent uses
+  them, but images in a registry stay until you delete them.
+
+If a recipe is edited on two hosts that are out of contact, one edit wins and the other is kept
+under a name such as `golang-laptop`.
 
 ### Features on top
 
@@ -327,23 +392,45 @@ host's condition is named as in Kubernetes: `DiskPressure` (under 5% free),
 `MemoryPressure` (under 5% available, or work waited for memory for 10% of the last
 minute) or `CPUPressure` (work waited for a CPU for half of it).
 
-To give agents more tools, write a recipe: a Dockerfile that adds to the standard
-image.
+## Images
+
+An agent's image holds its tools. There are two kinds:
+
+- **The standard image**, called `base`: git, tmux, common tools and the Claude, Codex and agy
+  CLIs. Every agent uses it unless you choose another.
+- **Your own images**, for agents that need more. Each comes from a recipe: a Dockerfile that
+  adds to the standard image.
 
 ```sh
-agentctl image edit nodejs          # opens your editor; or --file FILE
-agentctl set blog --image nodejs    # or: agentctl add blog --image nodejs ...
-agentctl restart blog
-agentctl image ls                   # what is built where, and who uses it
+agentctl image edit golang          # write a recipe in your editor; or --file FILE
+agentctl set blog --image golang    # or: agentctl add blog --image golang ...
+agentctl restart blog               # builds the image if needed, then starts the agent on it
 ```
 
-Linked hosts keep the same recipes, sent over their encrypted connection. Images are
-not sent: a host builds one when an agent there is turned on or restarted and the
-image is missing, its recipe changed or the standard image is newer. Until that is
-done a running agent keeps going, and if it fails the agent uses its older image. If
-a recipe is edited on two hosts that are out of contact, one edit wins and the other
-is kept under a name such as `nodejs-laptop`. Recipes are also plain files in
-`~/.local/share/agentctl/images`. Keep passwords and keys out of them.
+A recipe starts from the standard image and ends as the user `agent`:
+
+```dockerfile
+FROM agentctl/base:latest
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends golang
+USER agent
+```
+
+It cannot copy files from your machine. Keep passwords and keys out of it, since every linked
+host gets it.
+
+| To | |
+| --- | --- |
+| see what is built on which node, and who uses it | `agentctl image ls` |
+| show or delete a recipe | `agentctl image show NAME`, `agentctl image rm NAME` |
+| build now instead of at the next start | `agentctl image build NAME`, or `NODE/NAME` for another node |
+| see the output of the last build | `agentctl image log NAME` |
+| get new versions of the CLIs | `agentctl image update`, on each host |
+
+The CLIs do not update themselves inside agents. After `image update`, each agent changes over
+at its next restart, and images made from the standard one are rebuilt then. The website shows
+the same list and can start builds, but not change recipes. They are also plain files in
+`~/.local/share/agentctl/images`, which you can edit directly.
 
 ## Kubernetes
 
@@ -370,8 +457,7 @@ agentctl fetch k8s/blog             # in your own copy: brings in its commits
 - **Images** go through a registry. agentctl uses the one that the cluster advertises
   (the `local-registry-hosting` ConfigMap, as k3d makes), or `--registry ghcr.io/NAME`
   after a `docker login` there. If the registry is private, give the name of a secret
-  in the namespace with `--pull-secret`. The host builds an image if needed and sends
-  what the registry does not have. agentctl does not delete old images there.
+  in the namespace with `--pull-secret`. See [How images work](#how-images-work).
 - **Code** is cloned from the repository's `origin`, by the host with its own git
   access, and copied into the agent's volume. No git credentials go into the cluster,
   and commits that are not pushed are left out.
