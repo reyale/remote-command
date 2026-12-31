@@ -76,7 +76,7 @@ type contact struct {
 	memoryMB int64
 	metrics  *api.Metrics
 	cpus     int
-	clusters []api.HostAgents
+	clusters []api.NodeAgents
 }
 
 type links struct {
@@ -113,7 +113,7 @@ func openLinks(d *Daemon) (*links, error) {
 	if s.Hosts == nil {
 		s.Hosts = map[string]linkedHost{}
 	}
-	if l.auth, err = parseAuthority(s.Root, d.host, l.id()); err != nil {
+	if l.auth, err = parseAuthority(s.Root, d.node, l.id()); err != nil {
 		return nil, err
 	}
 	l.state = &s
@@ -174,9 +174,9 @@ func (l *links) authority() (*authority, error) {
 	}
 	var err error
 	if l.state != nil {
-		l.auth, err = parseAuthority(l.state.Root, l.d.host, l.id())
+		l.auth, err = parseAuthority(l.state.Root, l.d.node, l.id())
 	} else {
-		l.auth, err = openAuthority(l.d.cfg.Home, l.d.host, l.id())
+		l.auth, err = openAuthority(l.d.cfg.Home, l.d.node, l.id())
 	}
 	return l.auth, err
 }
@@ -295,8 +295,8 @@ func (l *links) admit(w http.ResponseWriter, r *http.Request) {
 		status(w, http.StatusForbidden, errors.New("this code is wrong, expired or already used; make a new one with: agentctl hosts link"))
 		return
 	}
-	out := admitReply{Root: l.state.Root, Password: pw, Notify: l.d.notify.target(), Host: linkedHost{ID: l.id(), Name: l.d.host}}
-	clash := q.Name == l.d.host || q.ID == l.id()
+	out := admitReply{Root: l.state.Root, Password: pw, Notify: l.d.notify.target(), Host: linkedHost{ID: l.id(), Name: l.d.node}}
+	clash := q.Name == l.d.node || q.ID == l.id()
 	for _, h := range l.state.Hosts {
 		clash = clash || (h.Name == q.Name && h.ID != q.ID)
 		out.Others = append(out.Others, h)
@@ -363,7 +363,7 @@ func (l *links) join(ctx context.Context, code string) (string, error) {
 			return errors.New("it is not the host that made this code")
 		}},
 	}}
-	body, err := json.Marshal(admitRequest{secret, l.id(), l.d.host})
+	body, err := json.Marshal(admitRequest{secret, l.id(), l.d.node})
 	if err != nil {
 		return "", err
 	}
@@ -389,7 +389,7 @@ func (l *links) join(ctx context.Context, code string) (string, error) {
 	if from == "" {
 		return "", badf("could not join: %v", errors.Join(errs...))
 	}
-	got, err := parseAuthority(a.Root, l.d.host, l.id())
+	got, err := parseAuthority(a.Root, l.d.node, l.id())
 	if err != nil {
 		return "", err
 	}
@@ -454,7 +454,7 @@ func (l *links) newKey() error {
 	if !l.active() {
 		return badf("this host is not linked")
 	}
-	root, err := newRoot(l.d.host)
+	root, err := newRoot(l.d.node)
 	if err != nil {
 		return err
 	}
@@ -540,12 +540,12 @@ type checkMessage struct {
 	CPUs     int         `json:"cpus"`
 
 	Metrics  *api.Metrics     `json:"metrics,omitempty"`
-	Clusters []api.HostAgents `json:"clusters,omitempty"` // that the host manages
+	Clusters []api.NodeAgents `json:"clusters,omitempty"` // that the host manages
 }
 
 func (l *links) greeting() checkMessage {
 	return checkMessage{
-		Host:     linkedHost{ID: l.id(), Name: l.d.host, Port: l.d.web.httpsPort()},
+		Host:     linkedHost{ID: l.id(), Name: l.d.node, Port: l.d.web.httpsPort()},
 		Password: l.d.web.password(), Notify: l.d.notify.target(), Others: l.known(),
 		Recipes: l.d.recipes.heads(),
 	}
@@ -800,11 +800,11 @@ func (l *links) heardStatus(id string, rev int64, as []api.Agent) {
 }
 
 // hosts lists the linked hosts for display.
-func (l *links) hosts() []api.Host {
-	var out []api.Host
+func (l *links) hosts() []api.Node {
+	var out []api.Node
 	for _, h := range l.known() {
 		b, fresh := l.d.found.get(h.ID)
-		x := api.Host{ID: h.ID, Target: h.ID, Name: h.Name, Address: h.Addr, Port: h.Port, Linked: true, Status: "connecting"}
+		x := api.Node{ID: h.ID, Target: h.ID, Name: h.Name, Address: h.Addr, Port: h.Port, Linked: true, Status: "connecting"}
 		l.mu.Lock()
 		if c := l.contacts[h.ID]; c != nil {
 			x.Status, x.LastSeen, x.Metrics = c.status, c.last, c.metrics
@@ -825,16 +825,16 @@ func (l *links) hosts() []api.Host {
 	return out
 }
 
-// All lists this host's agents and those of every linked host.
-func (d *Daemon) All(ctx context.Context) []api.HostAgents {
-	var out []api.HostAgents
-	for _, h := range d.found.Hosts(time.Now()) {
-		x := api.HostAgents{Host: h, Agents: []api.Agent{}}
+// All lists every node that can be managed from here, with its agents.
+func (d *Daemon) All(ctx context.Context) []api.NodeAgents {
+	var out []api.NodeAgents
+	for _, h := range d.found.Nodes(time.Now()) {
+		x := api.NodeAgents{Node: h, Agents: []api.Agent{}}
 		if k := d.clusters.find(h.ID); k != nil {
 			out = append(out, k.cluster.report(ctx))
 		} else if k, ok := d.links.findCluster(h.ID); ok {
 			k.Agents = append(x.Agents, k.Agents...)
-			out = append(out, k.HostAgents)
+			out = append(out, k.NodeAgents)
 		} else if h.Self {
 			x.MemoryMB, x.CPUs, x.Updated = d.hostMB, d.hostCPUs, time.Now()
 			as, err := d.List(ctx)
@@ -922,17 +922,17 @@ func message(b []byte, code int) string {
 	return fmt.Sprintf("the other host replied %d", code)
 }
 
-// find looks a host up by name or ID.
-func (l *links) find(host string) (h linkedHost, self bool, err error) {
-	if host == l.d.host || host == l.id() {
+// find looks a host up by its name or ID as a node.
+func (l *links) find(node string) (h linkedHost, self bool, err error) {
+	if node == l.d.node || node == l.id() {
 		return linkedHost{}, true, nil
 	}
 	for _, h := range l.known() {
-		if host == h.Name || host == h.ID {
+		if node == h.Name || node == h.ID {
 			return h, false, nil
 		}
 	}
-	return linkedHost{}, false, badf("no linked host called %q; see agentctl hosts", host)
+	return linkedHost{}, false, badf("no node called %q; see: agentctl nodes", node)
 }
 
 // forward passes a call on to the host that owns the agent.
@@ -968,21 +968,39 @@ func (l *links) forward(w http.ResponseWriter, r *http.Request, h linkedHost, pa
 	w.Write(b)
 }
 
-// clusterHandler adds linked hosts to the API for this host's own agents.
+// oldPaths lets hosts and website tabs that still say /v1/hosts instead of
+// /v1/nodes carry on.
+func oldPaths(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		const was, is = "/v1/hosts", "/v1/nodes"
+		if rest, ok := strings.CutPrefix(r.URL.Path, was); ok && (rest == "" || rest[0] == '/') {
+			u := *r.URL
+			u.Path = is + rest
+			if u.RawPath != "" {
+				u.RawPath = is + strings.TrimPrefix(u.RawPath, was)
+			}
+			r = r.Clone(r.Context())
+			r.URL = &u
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// clusterHandler adds the other nodes to the API for this host's own agents.
 func (d *Daemon) clusterHandler() http.Handler {
 	own := d.Handler()
 	m := http.NewServeMux()
 	m.Handle("/", own)
-	m.HandleFunc("GET /v1/hosts", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, d.found.Hosts(time.Now()), nil)
+	m.HandleFunc("GET /v1/nodes", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.found.Nodes(time.Now()), nil)
 	})
 	m.HandleFunc("GET /v1/all", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.All(r.Context()), nil)
 	})
-	for _, x := range hostCalls {
+	for _, x := range nodeCalls {
 		method, sub := x[0], x[1]
-		m.HandleFunc(method+" /v1/hosts/{host}"+sub, func(w http.ResponseWriter, r *http.Request) {
-			h, self, err := d.links.find(r.PathValue("host"))
+		m.HandleFunc(method+" /v1/nodes/{node}"+sub, func(w http.ResponseWriter, r *http.Request) {
+			h, self, err := d.links.find(r.PathValue("node"))
 			image := r.PathValue("image")
 			if err == nil && image != "" && !nameOK(image) {
 				err = badf("no image called %q", image)
@@ -1003,8 +1021,8 @@ func (d *Daemon) clusterHandler() http.Handler {
 	}
 	for _, x := range peerCalls {
 		method, sub := x[0], x[1]
-		m.HandleFunc(method+" /v1/hosts/{host}/agents/{name}"+sub, func(w http.ResponseWriter, r *http.Request) {
-			h, self, err := d.links.find(r.PathValue("host"))
+		m.HandleFunc(method+" /v1/nodes/{node}/agents/{name}"+sub, func(w http.ResponseWriter, r *http.Request) {
+			h, self, err := d.links.find(r.PathValue("node"))
 			if err != nil {
 				reply(w, nil, err)
 				return
@@ -1026,9 +1044,9 @@ func (d *Daemon) clusterHandler() http.Handler {
 	return d.clusters.route(m, false)
 }
 
-// hostCalls is what linked hosts may ask about the host itself. Recipes are not
+// nodeCalls is what linked hosts may ask about a node itself. Recipes are not
 // changed this way: that is done on one host and spreads.
-var hostCalls = [][2]string{
+var nodeCalls = [][2]string{
 	{"GET", "/doctor"}, {"GET", "/repos"}, {"GET", "/images"}, {"GET", "/images/{image}"},
 	{"POST", "/images/{image}/build"}, {"GET", "/images/{image}/log"},
 	{"GET", "/events"}, {"GET", "/work"},
@@ -1088,18 +1106,18 @@ func (l *links) peerHandler() http.Handler {
 		both.Wait()
 		reply(w, out, nil)
 	})
-	for _, x := range hostCalls {
+	for _, x := range nodeCalls {
 		m.Handle(x[0]+" /v1"+x[1], own)
 	}
 	// The same calls for clusters that this host manages.
 	theirs := l.d.clusters.route(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reply(w, nil, badf("%s has no such cluster", l.d.host))
+		reply(w, nil, badf("%s has no such cluster", l.d.node))
 	}), true)
 	for _, x := range agentCalls {
-		m.Handle(x[0]+" /v1/hosts/{host}/agents/{name}"+x[1], theirs)
+		m.Handle(x[0]+" /v1/nodes/{node}/agents/{name}"+x[1], theirs)
 	}
-	for _, x := range append(slices.Clone(hostCalls), [2]string{"GET", "/origin"}) {
-		m.Handle(x[0]+" /v1/hosts/{host}"+x[1], theirs)
+	for _, x := range append(slices.Clone(nodeCalls), [2]string{"GET", "/origin"}) {
+		m.Handle(x[0]+" /v1/nodes/{node}"+x[1], theirs)
 	}
 	m.HandleFunc("GET /v1/peer/recipes/{image}", func(w http.ResponseWriter, r *http.Request) {
 		x, ok := l.d.recipes.get(r.PathValue("image"))

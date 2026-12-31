@@ -627,7 +627,7 @@ func TestRealClaudeActivity(t *testing.T) {
 	for i := range 2 { // the prompt and the question; the turns were too short for "done"
 		select {
 		case m := <-phone.got:
-			if m["title"] != d.host+"/a is waiting for you" {
+			if m["title"] != d.node+"/a is waiting for you" {
 				t.Errorf("notified: %v", m)
 			}
 		case <-time.After(5 * time.Second):

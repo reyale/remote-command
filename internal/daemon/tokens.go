@@ -25,12 +25,12 @@ import (
 // screen, or add, move or delete anything.
 var tokenCalls = []string{
 	"GET /v1/all",
-	"GET /v1/hosts/{host}/events",
-	"GET /v1/hosts/{host}/agents/{name}",
-	"PUT /v1/hosts/{host}/agents/{name}/state",
-	"POST /v1/hosts/{host}/agents/{name}/restart",
-	"GET /v1/hosts/{host}/agents/{name}/job",
-	"POST /v1/hosts/{host}/agents/{name}/job",
+	"GET /v1/nodes/{node}/events",
+	"GET /v1/nodes/{node}/agents/{name}",
+	"PUT /v1/nodes/{node}/agents/{name}/state",
+	"POST /v1/nodes/{node}/agents/{name}/restart",
+	"GET /v1/nodes/{node}/agents/{name}/job",
+	"POST /v1/nodes/{node}/agents/{name}/job",
 }
 
 const tokenPrefix = "agentctl_"
@@ -136,7 +136,7 @@ func (t *tokens) handler(calls http.Handler) http.Handler {
 	for _, p := range tokenCalls {
 		m.Handle(p, calls)
 	}
-	m.HandleFunc("POST /v1/hosts/{host}/agents/{name}/input", func(w http.ResponseWriter, r *http.Request) {
+	m.HandleFunc("POST /v1/nodes/{node}/agents/{name}/input", func(w http.ResponseWriter, r *http.Request) {
 		q, err := decode[api.InputRequest](r)
 		if err == nil && q.Key != "" {
 			err = badf("a token can send text, but not press keys")

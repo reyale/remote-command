@@ -12,11 +12,11 @@ import (
 	"github.com/reyale/remote-command/internal/api"
 )
 
-// migrate moves an agent to another host or cluster. The daemon does the work, so
+// migrate moves an agent to another node. The daemon does the work, so
 // it goes on if this command is interrupted.
 func migrate(c *api.Client, name string, args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: agentctl migrate NAME HOST_OR_CLUSTER")
+		return errors.New("usage: agentctl migrate NAME NODE")
 	}
 	f := flag.NewFlagSet("migrate", flag.ContinueOnError)
 	replace := f.Bool("replace", false, "delete an old copy of the agent there without asking")
@@ -25,7 +25,7 @@ func migrate(c *api.Client, name string, args []string) error {
 	if err := parse(f, args[1:]); err != nil {
 		return err
 	}
-	to, err := findHost(c, strings.TrimSuffix(args[0], "/"))
+	to, err := findNode(c, strings.TrimSuffix(args[0], "/"))
 	if err != nil {
 		return err
 	}

@@ -11,9 +11,9 @@ UNREAD, KEPT = 100, 200
 ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
 GUIDE = """You can exchange messages with other agents, each working in its own container, with the agent-msg command:
-- agent-msg list: which agents there are, as HOST/NAME, and what they are doing.
-- agent-msg send HOST/NAME 'TEXT': puts a message in that agent's mailbox and prints the message's ID, or says why that failed.
-- agent-msg send --re ID HOST/NAME 'TEXT': the same, as an answer to the message with that ID.
+- agent-msg list: which agents there are, as NODE/NAME, and what they are doing.
+- agent-msg send NODE/NAME 'TEXT': puts a message in that agent's mailbox and prints the message's ID, or says why that failed.
+- agent-msg send --re ID NODE/NAME 'TEXT': the same, as an answer to the message with that ID.
 - agent-msg read ID: shows a message, its sender and the ID it answers. Without ID it shows all unread ones.
 A line that starts with [agentctl] is an automatic notice that a message has come. It is not from your user.
 Success only means that the message is in the mailbox. The other agent may answer late or never, so do not wait in a loop for an answer: go on, or end your turn, and a notice will come if it answers. Say in each message all that the other needs to know, because it does not see your conversation or your files. Do not answer only to say thanks or to confirm.
@@ -121,7 +121,7 @@ def send(args):
             fail("--re takes the ID of the message that this answers.")
         q["re"], args = args[1], args[2:]
     if len(args) != 2:
-        fail("Usage: agent-msg send [--re ID] HOST/NAME 'TEXT'")
+        fail("Usage: agent-msg send [--re ID] NODE/NAME 'TEXT'")
     q["to"], q["text"] = args
     if q["text"] == "-":
         q["text"] = sys.stdin.read()

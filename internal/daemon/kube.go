@@ -259,12 +259,12 @@ func (c *cluster) contact(ctx context.Context, err error) {
 	}
 }
 
-func (c *cluster) host() api.Host {
+func (c *cluster) node() api.Node {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := api.Host{ID: "k8s-" + c.cfg.Name, Target: c.d.links.id() + "/" + c.cfg.Name, Name: c.cfg.Name, Address: c.cfg.Context, Linked: true, Kind: "k8s", Status: "connecting", LastSeen: c.seen}
+	h := api.Node{ID: "k8s-" + c.cfg.Name, Target: c.d.links.id() + "/" + c.cfg.Name, Name: c.cfg.Name, Address: c.cfg.Context, Linked: true, Kind: "k8s", Status: "connecting", LastSeen: c.seen}
 	if c.cfg.Found {
-		h.Address = "on " + c.d.links.d.host // the context says little
+		h.Address = "on " + c.d.links.d.node // the context says little
 	}
 	if c.online {
 		h.Status, h.Metrics = "online", c.d.sampler.metrics()
@@ -985,13 +985,13 @@ func (c *cluster) doctor(ctx context.Context, good func(string, ...any), bad fun
 	js, err := c.get(ctx, "nodes", "-o", "json")
 	if nodes, _ := parseItems(js); err == nil {
 		c.measure(ctx)
-		h := c.host()
+		h := c.node()
 		if h.Metrics == nil {
 			bad("", "The cluster has no metrics-server, so CPU and memory use are not shown")
 		} else if len(h.Metrics.Conditions) > 0 {
 			bad("", "The cluster has a problem: %s", strings.Join(h.Metrics.Conditions, ", "))
 		} else {
-			good("Nodes ready: %d", len(nodes))
+			good("Kubernetes nodes ready: %d", len(nodes))
 		}
 		var loose []string
 		for _, n := range nodes {

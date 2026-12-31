@@ -51,9 +51,9 @@ func image(c *api.Client, args []string) error {
 	if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
 		return fmt.Errorf("usage: agentctl image %s NAME", cmd)
 	}
-	host, name, ok := strings.Cut(rest[0], "/")
+	node, name, ok := strings.Cut(rest[0], "/")
 	if !ok {
-		host, name = "", rest[0]
+		node, name = "", rest[0]
 	} else if cmd != "build" && cmd != "log" {
 		return errors.New("recipes are the same on all linked hosts, so leave the host out")
 	}
@@ -80,10 +80,10 @@ func image(c *api.Client, args []string) error {
 		fmt.Print(r.Text)
 		return nil
 	case "build":
-		return buildImage(c, host, name, force)
+		return buildImage(c, node, name, force)
 	case "log":
 		var s string
-		if err := c.Do("GET", imagePath(host, name, "/log"), nil, &s); err != nil {
+		if err := c.Do("GET", imagePath(node, name, "/log"), nil, &s); err != nil {
 			return err
 		}
 		fmt.Print(s)
@@ -96,10 +96,10 @@ func image(c *api.Client, args []string) error {
 	return nil
 }
 
-func imagePath(host, name, sub string) string {
+func imagePath(node, name, sub string) string {
 	p := "/v1/images/"
-	if host != "" {
-		p = "/v1/hosts/" + url.PathEscape(host) + "/images/"
+	if node != "" {
+		p = "/v1/nodes/" + url.PathEscape(node) + "/images/"
 	}
 	return p + url.PathEscape(name) + sub
 }
@@ -161,9 +161,9 @@ func imageEdit(c *api.Client, name, file string) error {
 }
 
 // buildImage builds an image if needed, or joins a build, and shows its output.
-func buildImage(c *api.Client, host, name string, force bool) error {
+func buildImage(c *api.Client, node, name string, force bool) error {
 	var r api.BuildReply
-	if err := c.Do("POST", imagePath(host, name, "/build"), api.BuildRequest{Force: force}, &r); err != nil {
+	if err := c.Do("POST", imagePath(node, name, "/build"), api.BuildRequest{Force: force}, &r); err != nil {
 		return err
 	}
 	if !r.Started {
@@ -171,8 +171,8 @@ func buildImage(c *api.Client, host, name string, force bool) error {
 		return nil
 	}
 	list := "/v1/images"
-	if host != "" {
-		list = "/v1/hosts/" + url.PathEscape(host) + "/images"
+	if node != "" {
+		list = "/v1/nodes/" + url.PathEscape(node) + "/images"
 	}
 	shown := ""
 	for {
@@ -182,7 +182,7 @@ func buildImage(c *api.Client, host, name string, force bool) error {
 			return err
 		}
 		var log string
-		if err := c.Do("GET", imagePath(host, name, "/log"), nil, &log); err != nil {
+		if err := c.Do("GET", imagePath(node, name, "/log"), nil, &log); err != nil {
 			return err
 		}
 		fmt.Print(unseen(shown, log))
@@ -214,12 +214,12 @@ func unseen(old, now string) string {
 }
 
 func imageList(c *api.Client) error {
-	var hs []api.Host
-	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+	var hs []api.Node
+	if err := c.Do("GET", "/v1/nodes", nil, &hs); err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "HOST\tIMAGE\tSTATE\tBUILT\tSIZE\tAGENTS")
+	fmt.Fprintln(w, "NODE\tIMAGE\tSTATE\tBUILT\tSIZE\tAGENTS")
 	for _, h := range hs {
 		if !h.Self && !h.Linked {
 			continue
@@ -229,7 +229,7 @@ func imageList(c *api.Client) error {
 			fmt.Fprintf(w, "%s\t-\t%s\t-\t-\t-\n", h.Name, h.Status)
 			continue
 		}
-		if err := c.Do("GET", "/v1/hosts/"+url.PathEscape(h.ID)+"/images", nil, &is); err != nil {
+		if err := c.Do("GET", "/v1/nodes/"+url.PathEscape(h.ID)+"/images", nil, &is); err != nil {
 			fmt.Fprintf(w, "%s\t-\t%v\t-\t-\t-\n", h.Name, err)
 			continue
 		}

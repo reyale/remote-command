@@ -217,7 +217,7 @@ func (n *notifier) adopt(t notifyTarget, joining bool) error {
 func (n *notifier) send(d *Daemon, name, event string) {
 	agent, target := d.label(name), n.d.links.id()
 	if d.cluster != nil {
-		target += "/" + d.host
+		target += "/" + d.node
 	}
 	link := n.d.web.link("agent/" + url.PathEscape(target) + "/" + url.PathEscape(name))
 	n.mu.Lock()
@@ -236,7 +236,7 @@ func (n *notifier) send(d *Daemon, name, event string) {
 	if len(recent)+1 == maxNotes {
 		log.Printf("%s: %d notifications in an hour; no more until that slows down", agent, maxNotes)
 	}
-	n.events = append(n.events, api.Event{Time: time.Now(), Target: target, Host: d.host, Agent: name, Kind: event})
+	n.events = append(n.events, api.Event{Time: time.Now(), Target: target, Node: d.node, Agent: name, Kind: event})
 	n.events = slices.Clone(n.events[max(0, len(n.events)-maxEvents):])
 	b, err := json.Marshal(n.events)
 	if err == nil {
@@ -305,7 +305,7 @@ func (n *notifier) post(ctx context.Context, x note) error {
 		Tags     []string `json:"tags"`
 		Click    string   `json:"click,omitempty"`
 	}
-	who := n.d.host + "/" + x.agent
+	who := n.d.node + "/" + x.agent
 	m := message{Topic: topic, Title: who, Priority: 3, Click: x.link}
 	switch x.event {
 	case "waiting":
@@ -319,7 +319,7 @@ func (n *notifier) post(ctx context.Context, x note) error {
 	case "job":
 		m.Title, m.Message, m.Priority, m.Tags = who+" did not finish its job", "See: agentctl job "+x.agent, 4, []string{"warning"}
 	case "test":
-		m.Title, m.Message, m.Tags = "agentctl on "+n.d.host, "Notifications work.", []string{"wave"}
+		m.Title, m.Message, m.Tags = "agentctl on "+n.d.node, "Notifications work.", []string{"wave"}
 	}
 	b, err := json.Marshal(m)
 	if err != nil {

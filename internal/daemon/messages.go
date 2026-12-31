@@ -150,7 +150,7 @@ func (d *Daemon) answerCalls(ctx context.Context, r record) {
 	}
 }
 
-func (d *Daemon) address(name string) string { return d.host + "/" + name }
+func (d *Daemon) address(name string) string { return d.node + "/" + name }
 
 func (d *Daemon) addressBook(ctx context.Context, r record) string {
 	var b strings.Builder
@@ -175,30 +175,30 @@ func (d *Daemon) addressBook(ctx context.Context, r record) string {
 	return strings.TrimSpace(b.String())
 }
 
-// addressee finds an agent by HOST/NAME, or by its name if there is only one.
-func (d *Daemon) addressee(ctx context.Context, to string) (api.HostAgents, api.Agent, error) {
-	place, name, full := strings.Cut(to, "/")
+// addressee finds an agent by NODE/NAME, or by its name if there is only one.
+func (d *Daemon) addressee(ctx context.Context, to string) (api.NodeAgents, api.Agent, error) {
+	where, name, full := strings.Cut(to, "/")
 	if !full {
-		place, name = "", to
+		where, name = "", to
 	}
-	var host api.HostAgents
+	var node api.NodeAgents
 	var agent api.Agent
 	found := 0
 	for _, h := range d.links.d.All(ctx) {
 		for _, a := range h.Agents {
-			if a.Name == name && (place == "" || place == h.Name) {
-				host, agent = h, a
+			if a.Name == name && (where == "" || where == h.Name) {
+				node, agent = h, a
 				found++
 			}
 		}
 	}
 	switch {
 	case found == 0:
-		return host, agent, badf("there is no agent %q; see agent-msg list", to)
+		return node, agent, badf("there is no agent %q; see agent-msg list", to)
 	case found > 1:
-		return host, agent, badf("there are several agents called %q; see agent-msg list", to)
+		return node, agent, badf("there are several agents called %q; see agent-msg list", to)
 	}
-	return host, agent, nil
+	return node, agent, nil
 }
 
 func (d *Daemon) sendMessage(ctx context.Context, r record, q msgCall) error {
@@ -226,8 +226,8 @@ func (d *Daemon) sendMessage(ctx context.Context, r record, q msgCall) error {
 	if err != nil {
 		return err
 	}
-	// The same way as a call from the command line, which knows every kind of host.
-	path := "/v1/hosts/" + url.PathEscape(h.ID) + "/agents/" + url.PathEscape(a.Name) + "/message"
+	// The same way as a call from the command line, which knows every kind of node.
+	path := "/v1/nodes/" + url.PathEscape(h.ID) + "/agents/" + url.PathEscape(a.Name) + "/message"
 	hq, err := http.NewRequestWithContext(ctx, "POST", path, bytes.NewReader(body))
 	if err != nil {
 		return err

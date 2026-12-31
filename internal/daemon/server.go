@@ -147,8 +147,8 @@ func (d *Daemon) localHandler() http.Handler {
 	m.HandleFunc("POST /v1/new-key", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, d.links.newKey())
 	})
-	m.HandleFunc("DELETE /v1/hosts/{host}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, nil, d.links.forget(r.PathValue("host")))
+	m.HandleFunc("DELETE /v1/nodes/{node}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.links.forget(r.PathValue("node")))
 	})
 	m.HandleFunc("PUT /v1/notify", func(w http.ResponseWriter, r *http.Request) {
 		q, err := decode[api.NotifySettings](r)
@@ -203,7 +203,7 @@ func (d *Daemon) localHandler() http.Handler {
 	m.HandleFunc("DELETE /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, d.web.Off())
 	})
-	return m
+	return oldPaths(m)
 }
 
 // Handler is the REST API for this host's own agents. Changes run to completion even if the client goes

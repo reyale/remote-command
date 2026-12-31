@@ -36,7 +36,7 @@ func TestMessages(t *testing.T) {
 		out, err := exec.Command("docker", append([]string{"exec", b, "agent-msg"}, args...)...).CombinedOutput()
 		return strings.TrimSpace(string(out)), err
 	}
-	host := d.host
+	host := d.node
 	refused := func(why string, args ...string) {
 		t.Helper()
 		if out, err := inB(args...); err == nil || !strings.Contains(out, why) {

@@ -107,7 +107,7 @@ func TestNotifications(t *testing.T) {
 	go d.notify.run(t.Context())
 	d.notify.send(d, "blog", "waiting")
 	m := <-s.got
-	if m["topic"] != "mine" || m["title"] != d.host+"/blog is waiting for you" || m["priority"] != 4.0 || <-s.auth != "Bearer tk_x" {
+	if m["topic"] != "mine" || m["title"] != d.node+"/blog is waiting for you" || m["priority"] != 4.0 || <-s.auth != "Bearer tk_x" {
 		t.Errorf("%v", m)
 	}
 	if fi, err := os.Stat(d.notify.path); err != nil || fi.Mode().Perm() != 0o600 {
@@ -118,7 +118,7 @@ func TestNotifications(t *testing.T) {
 	}
 	d.notify.send(d, "other", "crash") // one noisy agent does not silence the rest
 	n := 0
-	for m = <-s.got; m["title"] != d.host+"/other was turned off"; m = <-s.got {
+	for m = <-s.got; m["title"] != d.node+"/other was turned off"; m = <-s.got {
 		n++
 	}
 	if n != maxNotes-2 {
@@ -130,7 +130,7 @@ func TestNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range [][]api.Event{d.notify.recent(), again.recent()} {
-		if len(l) != maxNotes+1 || l[0].Agent != "other" || l[0].Kind != "crash" || l[0].Target != d.links.id() || l[0].Host != d.host || l[maxNotes].Kind != "done" {
+		if len(l) != maxNotes+1 || l[0].Agent != "other" || l[0].Kind != "crash" || l[0].Target != d.links.id() || l[0].Node != d.node || l[maxNotes].Kind != "done" {
 			t.Errorf("%d events: %+v", len(l), l)
 		}
 	}
@@ -142,7 +142,7 @@ func TestNotifications(t *testing.T) {
 	}
 	d.notify.send(d, "third", "done")
 	d.notify.send(d, "third", "error")
-	if m := <-s.got; m["title"] != d.host+"/third stopped" {
+	if m := <-s.got; m["title"] != d.node+"/third stopped" {
 		t.Errorf("sent what was to be skipped: %v", m)
 	}
 	if l := d.notify.recent(); l[1].Kind != "done" {

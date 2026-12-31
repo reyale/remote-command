@@ -125,7 +125,7 @@ type destination struct {
 func (d *Daemon) destination(name, target string) (destination, error) {
 	var out destination
 	self := d.links.d // the host's own Daemon, also for an agent in a cluster
-	for _, h := range self.found.Hosts(time.Now()) {
+	for _, h := range self.found.Nodes(time.Now()) {
 		if h.Target == target && target != "" {
 			if !h.Self && h.Status != "online" {
 				return out, badf("%s is %s", h.Name, h.Status)
@@ -134,7 +134,7 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 		}
 	}
 	if out.name == "" {
-		return out, badf("no such linked host or cluster; see agentctl hosts")
+		return out, badf("no such node; see: agentctl nodes")
 	}
 	host, k8s, _ := strings.Cut(target, "/")
 	if host == self.links.id() {
@@ -159,7 +159,7 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 	}
 	path := "/v1/agents/" + name
 	if k8s != "" {
-		path = "/v1/hosts/" + url.PathEscape(k8s) + path[3:]
+		path = "/v1/nodes/" + url.PathEscape(k8s) + path[3:]
 	}
 	call := func(ctx context.Context, method, sub string, in, v any) error {
 		b, err := json.Marshal(in)
@@ -574,9 +574,9 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 	if replace {
 		// Its place is taken over; see Expect for asking the owner first.
 	} else if known && old.Removed {
-		return r, badf("%s still has the data of an agent called %s that was removed or moved away; delete it first with: agentctl remove %s/%s --purge", d.host, name, d.host, name)
+		return r, badf("%s still has the data of an agent called %s that was removed or moved away; delete it first with: agentctl remove %s/%s --purge", d.node, name, d.node, name)
 	} else if known {
-		return r, badf("%s already has an agent called %s", d.host, name)
+		return r, badf("%s already has an agent called %s", d.node, name)
 	}
 	if m.Image != "base" {
 		_, ok := d.recipes.get(m.Image)
@@ -585,7 +585,7 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 			ok = err == nil
 		}
 		if !ok {
-			return r, badf("%s has no recipe for the image %s", d.host, m.Image)
+			return r, badf("%s has no recipe for the image %s", d.node, m.Image)
 		}
 	}
 	r.Image = d.resolveImage(m.Image)
@@ -605,7 +605,7 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 	if c := d.cluster; c != nil {
 		r.Dir = c.work(name)
 		if need > int64(c.cfg.StorageGB)*1024*95/100 {
-			return r, badf("it has %d GB of files, and agents in %s get %d GB", need>>10, d.host, c.cfg.StorageGB)
+			return r, badf("it has %d GB of files, and agents in %s get %d GB", need>>10, d.node, c.cfg.StorageGB)
 		}
 		if err := c.prepare(ctx); err != nil {
 			return r, err
@@ -616,17 +616,17 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 	var st syscall.Statfs_t
 	if syscall.Statfs(d.cfg.Home, &st) == nil {
 		if left := int64(st.Bavail) * st.Bsize >> 20; need+need/10+1024 > left {
-			return r, badf("it has %d MB of files, and %s has only %d MB of disk space left", need, d.host, left)
+			return r, badf("it has %d MB of files, and %s has only %d MB of disk space left", need, d.node, left)
 		}
 	}
 	if replace {
 		return r, nil
 	}
 	if _, err := os.Lstat(r.Dir); err == nil {
-		return r, badf("%s already exists on %s", r.Dir, d.host)
+		return r, badf("%s already exists on %s", r.Dir, d.node)
 	}
 	if _, err := docker(ctx, "volume", "inspect", d.volume(name)); err == nil {
-		return r, badf("%s already has a Docker volume called %s", d.host, d.volume(name))
+		return r, badf("%s already has a Docker volume called %s", d.node, d.volume(name))
 	}
 	return r, nil
 }
@@ -673,7 +673,7 @@ func (d *Daemon) Expect(ctx context.Context, name string, m luggage) (welcome, e
 		return welcome{}, err
 	}
 	if building, failed := d.builds.progress(r.Image); failed && !building {
-		return welcome{}, badf("its image %s did not build on %s; see: agentctl image log %s", recipe, d.host, d.label(recipe))
+		return welcome{}, badf("its image %s did not build on %s; see: agentctl image log %s", recipe, d.node, d.label(recipe))
 	}
 	d.builds.start(recipe, false)
 	return welcome{Building: true}, nil
@@ -717,7 +717,7 @@ func (d *Daemon) Receive(ctx context.Context, name, contentType string, body io.
 	if p, err := d.inTheWay(ctx, name, m); err != nil {
 		return err
 	} else if p != nil {
-		return badf("the old copy on %s has changed since you were asked; try again", d.host)
+		return badf("the old copy on %s has changed since you were asked; try again", d.node)
 	}
 	if err := d.box.room(ctx, r, id, !replace); err != nil {
 		return err

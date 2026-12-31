@@ -92,7 +92,7 @@ func TestDiscoveredClusters(t *testing.T) {
 	names := func() string {
 		var out []string
 		for _, x := range s.list() {
-			out = append(out, x.host+":"+x.cluster.cfg.UID)
+			out = append(out, x.node+":"+x.cluster.cfg.UID)
 		}
 		return strings.Join(out, " ")
 	}
@@ -190,10 +190,10 @@ func TestLinkedHostsShareClusters(t *testing.T) {
 	}
 	x := addTo(a)
 	b.links.checkAll(t.Context())
-	find := func(name string) *api.HostAgents {
+	find := func(name string) *api.NodeAgents {
 		t.Helper()
 		_, body := local(b, "GET", "/v1/all", "")
-		var hs []api.HostAgents
+		var hs []api.NodeAgents
 		if err := json.Unmarshal([]byte(body), &hs); err != nil {
 			t.Fatal(err)
 		}
@@ -211,20 +211,20 @@ func TestLinkedHostsShareClusters(t *testing.T) {
 	memory := func() int64 { r, _ := x.store.get("x"); return r.MemoryMB }
 	for i, host := range []string{"k", k.ID} {
 		mb := int64(300 + i)
-		if code, body := local(b, "PUT", "/v1/hosts/"+host+"/agents/x/limits", fmt.Sprintf(`{"memory_mb":%d}`, mb)); code != 200 || memory() != mb {
+		if code, body := local(b, "PUT", "/v1/nodes/"+host+"/agents/x/limits", fmt.Sprintf(`{"memory_mb":%d}`, mb)); code != 200 || memory() != mb {
 			t.Errorf("%s: %d %s %d", host, code, body, memory())
 		}
 	}
 	for path, want := range map[string]int{
-		"/v1/hosts/k/repos": 200, "/v1/hosts/k/agents/nope": 400, "/v1/hosts/k/agents/a%2F..%2Fx": 400,
-		"/v1/hosts/k/agents/x/attach": 404, "/v1/hosts/k/agents/x/git": 404, "/v1/hosts/k/clusters": 404, // commands do not travel
+		"/v1/nodes/k/repos": 200, "/v1/nodes/k/agents/nope": 400, "/v1/nodes/k/agents/a%2F..%2Fx": 400,
+		"/v1/nodes/k/agents/x/attach": 404, "/v1/nodes/k/agents/x/git": 404, "/v1/nodes/k/clusters": 404, // commands do not travel
 	} {
 		if code, body := local(b, "GET", path, ""); code != want {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
 	// A host does not pass calls on, so they cannot go round in circles.
-	if code, _, err := a.links.send(t.Context(), a.links.known()[0], "GET", "/v1/hosts/k/repos", nil); err != nil || code != 400 {
+	if code, _, err := a.links.send(t.Context(), a.links.known()[0], "GET", "/v1/nodes/k/repos", nil); err != nil || code != 400 {
 		t.Errorf("passed on: %d %v", code, err)
 	}
 	addTo(b)

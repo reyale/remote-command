@@ -70,7 +70,7 @@ func TestHeardHosts(t *testing.T) {
 	s, now, home := d.found, time.Now(), net.IPv4(192, 168, 1, 9)
 	robo := beat{Type: typeBeat, ID: hostID{1}, Name: "robo", Port: 7443}
 	status := func(at time.Time) string {
-		for _, h := range s.Hosts(at) {
+		for _, h := range s.Nodes(at) {
 			if h.Name == "robo" {
 				return h.Status
 			}
@@ -79,7 +79,7 @@ func TestHeardHosts(t *testing.T) {
 	}
 	s.hear(robo, net.IPv4(8, 8, 8, 8), now)
 	s.hear(beat{Type: typeBeat, ID: s.id, Name: "me"}, home, now)
-	if hs := s.Hosts(now); len(hs) != 1 || !hs[0].Self {
+	if hs := s.Nodes(now); len(hs) != 1 || !hs[0].Self {
 		t.Fatalf("a public address or this host itself was listed: %+v", hs)
 	}
 	s.hear(robo, home, now)
@@ -131,7 +131,7 @@ func TestDaemonsFindEachOther(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	start := func(name string, ctx context.Context) (*Daemon, chan struct{}) {
 		d := newDaemon(t)
-		d.host = name
+		d.node = name
 		d.found.group = &net.UDPAddr{IP: net.IPv4(239, 255, 71, 68), Port: 17445} // away from real daemons
 		done := make(chan struct{})
 		go func() { d.found.run(ctx); close(done) }()
@@ -141,16 +141,16 @@ func TestDaemonsFindEachOther(t *testing.T) {
 	b, stopped := start("two", ctx)
 	wait := func(d *Daemon, name, status string) {
 		t.Helper()
-		var hs []api.Host
+		var hs []api.Node
 		for end := time.Now().Add(12 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-			hs = d.found.Hosts(time.Now())
+			hs = d.found.Nodes(time.Now())
 			for _, h := range hs {
 				if h.Name == name && h.Status == status {
 					return
 				}
 			}
 		}
-		t.Errorf("%s never saw %s as %s: %+v", d.host, name, status, hs)
+		t.Errorf("%s never saw %s as %s: %+v", d.node, name, status, hs)
 	}
 	wait(a, "two", "not linked")
 	wait(b, "one", "not linked")

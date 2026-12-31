@@ -25,7 +25,7 @@ func moved(t *testing.T, d *Daemon, q api.MoveRequest) api.MoveStatus {
 
 func TestMoveToAnotherHost(t *testing.T) {
 	from, c := live(t, "claude", "apikey")
-	from.host, from.web.addr = "one", "127.0.0.1:0"
+	from.node, from.web.addr = "one", "127.0.0.1:0"
 	to := member(t, "two")
 	to.cfg.Prefix, to.cfg.Owner = from.cfg.Prefix+"to-", from.cfg.Owner+"-to"
 	t.Cleanup(from.web.stop)

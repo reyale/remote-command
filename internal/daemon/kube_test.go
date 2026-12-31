@@ -160,7 +160,7 @@ func TestClusterLooksLikeAHost(t *testing.T) {
 	x.store.put(record{Name: "a", Type: "claude", Auth: "apikey", Dir: "/work/a", Image: DefaultImage, MemoryMB: 512, CPUs: 1})
 	x.cluster.list(t.Context()) // fails
 	code, body := local(d, "GET", "/v1/all", "")
-	var hs []api.HostAgents
+	var hs []api.NodeAgents
 	if err := json.Unmarshal([]byte(body), &hs); err != nil || code != 200 || len(hs) != 2 {
 		t.Fatalf("%d %s", code, body)
 	}
@@ -168,8 +168,8 @@ func TestClusterLooksLikeAHost(t *testing.T) {
 		t.Errorf("%+v", k)
 	}
 	for path, want := range map[string]int{
-		"/v1/hosts/k/agents/a%2Fgit": 400, "/v1/hosts/k/agents/a%2F..%2F..%2Fweb/logs": 400, "/v1/hosts/k/repos": 200, "/v1/hosts/k8s-k/repos": 200, "/v1/hosts/other/repos": 400,
-		"/v1/hosts/k/clusters": 400, "/v1/hosts/k/web": 400, // a cluster has none of this host's settings
+		"/v1/nodes/k/agents/a%2Fgit": 400, "/v1/nodes/k/agents/a%2F..%2F..%2Fweb/logs": 400, "/v1/nodes/k/repos": 200, "/v1/nodes/k8s-k/repos": 200, "/v1/nodes/other/repos": 400,
+		"/v1/nodes/k/clusters": 400, "/v1/nodes/k/web": 400, // a cluster has none of this host's settings
 	} {
 		if code, body := local(d, "GET", path, ""); code != want {
 			t.Errorf("%s: %d %s", path, code, body)
@@ -180,7 +180,7 @@ func TestClusterLooksLikeAHost(t *testing.T) {
 	}
 	// Linked hosts and clusters: only the host that manages a cluster can use it.
 	w := httptest.NewRecorder()
-	d.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/hosts/k/repos", nil))
+	d.Handler().ServeHTTP(w, httptest.NewRequest("GET", "/v1/nodes/k/repos", nil))
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("this host's own API answers for a cluster: %d", w.Code)
 	}

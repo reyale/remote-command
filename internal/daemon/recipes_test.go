@@ -171,20 +171,20 @@ func TestRecipesGoOverTheLink(t *testing.T) {
 	if got := texts(b.recipes); got != "node=" {
 		t.Errorf("%q", got)
 	}
-	if code, body := local(a, "GET", "/v1/hosts/two/images/node", ""); code != 200 || !strings.Contains(body, `"version":1`) {
+	if code, body := local(a, "GET", "/v1/nodes/two/images/node", ""); code != 200 || !strings.Contains(body, `"version":1`) {
 		t.Errorf("%d %s", code, body)
 	}
 	// Recipes change only on the host itself, never by a command from another.
-	if code, _ := local(a, "PUT", "/v1/hosts/two/images/node", `{"text":"x"}`); code == 200 {
+	if code, _ := local(a, "PUT", "/v1/nodes/two/images/node", `{"text":"x"}`); code == 200 {
 		t.Error("changed a recipe through a link")
 	}
-	if code, body := local(a, "PUT", "/v1/hosts/two/agents/blog/image", `{"image":"node"}`); code != 200 {
+	if code, body := local(a, "PUT", "/v1/nodes/two/agents/blog/image", `{"image":"node"}`); code != 200 {
 		t.Errorf("%d %s", code, body)
 	}
 	if r, _ := b.agent("blog"); r.Image != "agentctl-unit/node:latest" {
 		t.Errorf("%+v", r)
 	}
-	if code, body := local(a, "PUT", "/v1/hosts/two/agents/blog/image", `{"image":"ubuntu"}`); code != 400 {
+	if code, body := local(a, "PUT", "/v1/nodes/two/agents/blog/image", `{"image":"ubuntu"}`); code != 400 {
 		t.Errorf("an image that is not from a recipe: %d %s", code, body)
 	}
 	a.links.checkAll(t.Context())

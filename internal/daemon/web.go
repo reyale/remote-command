@@ -293,7 +293,7 @@ func (w *website) Status() api.WebStatus {
 	if w.port != 443 {
 		port = ":" + strconv.Itoa(w.port)
 	}
-	s.URLs = append(s.URLs, "https://"+w.d.host+".local"+port)
+	s.URLs = append(s.URLs, "https://"+w.d.node+".local"+port)
 	for _, ip := range hostIPs() {
 		if ip.To4() != nil && !ip.IsLoopback() {
 			s.URLs = append(s.URLs, "https://"+ip.String()+port)
@@ -409,7 +409,7 @@ func (w *website) logout(rw http.ResponseWriter, r *http.Request) {
 // line on purpose.
 var webCalls = []string{
 	"GET /v1/agents",
-	"GET /v1/hosts",
+	"GET /v1/nodes",
 	"PUT /v1/agents/{name}/state",
 	"POST /v1/agents/{name}/restart",
 	"PUT /v1/agents/{name}/limits",
@@ -418,36 +418,36 @@ var webCalls = []string{
 	"GET /v1/agents/{name}/sessions",
 	"PUT /v1/agents/{name}/session",
 	"GET /v1/all",
-	"GET /v1/hosts/{host}/agents/{name}/sessions",
-	"PUT /v1/hosts/{host}/agents/{name}/session",
-	"PUT /v1/hosts/{host}/agents/{name}/state",
-	"POST /v1/hosts/{host}/agents/{name}/restart",
-	"PUT /v1/hosts/{host}/agents/{name}/limits",
-	"GET /v1/hosts/{host}/agents/{name}/logs",
-	"POST /v1/hosts/{host}/agents/{name}/input",
-	"GET /v1/hosts/{host}/events",
-	"GET /v1/hosts/{host}/work",
-	"GET /v1/hosts/{host}/agents/{name}/job",
-	"POST /v1/hosts/{host}/agents/{name}/job",
+	"GET /v1/nodes/{node}/agents/{name}/sessions",
+	"PUT /v1/nodes/{node}/agents/{name}/session",
+	"PUT /v1/nodes/{node}/agents/{name}/state",
+	"POST /v1/nodes/{node}/agents/{name}/restart",
+	"PUT /v1/nodes/{node}/agents/{name}/limits",
+	"GET /v1/nodes/{node}/agents/{name}/logs",
+	"POST /v1/nodes/{node}/agents/{name}/input",
+	"GET /v1/nodes/{node}/events",
+	"GET /v1/nodes/{node}/work",
+	"GET /v1/nodes/{node}/agents/{name}/job",
+	"POST /v1/nodes/{node}/agents/{name}/job",
 	"GET /v1/notify",
 	"POST /v1/notify/on",
 	"POST /v1/notify/test",
 	"PUT /v1/notify/skip",
-	"GET /v1/hosts/{host}/repos",
-	"GET /v1/hosts/{host}/origin",
-	"GET /v1/hosts/{host}/images",
-	"GET /v1/hosts/{host}/images/{image}",
-	"POST /v1/hosts/{host}/images/{image}/build",
-	"GET /v1/hosts/{host}/images/{image}/log",
-	"PUT /v1/hosts/{host}/agents/{name}/image",
-	"POST /v1/hosts/{host}/agents/{name}/move",
-	"GET /v1/hosts/{host}/agents/{name}/purge",
-	"POST /v1/hosts/{host}/agents/{name}/purge",
-	"POST /v1/hosts/{host}/agents/{name}/create",
-	"GET /v1/hosts/{host}/agents/{name}/signin",
-	"POST /v1/hosts/{host}/agents/{name}/signin",
-	"DELETE /v1/hosts/{host}/agents/{name}/signin",
-	"POST /v1/hosts/{host}/agents/{name}/signin/code",
+	"GET /v1/nodes/{node}/repos",
+	"GET /v1/nodes/{node}/origin",
+	"GET /v1/nodes/{node}/images",
+	"GET /v1/nodes/{node}/images/{image}",
+	"POST /v1/nodes/{node}/images/{image}/build",
+	"GET /v1/nodes/{node}/images/{image}/log",
+	"PUT /v1/nodes/{node}/agents/{name}/image",
+	"POST /v1/nodes/{node}/agents/{name}/move",
+	"GET /v1/nodes/{node}/agents/{name}/purge",
+	"POST /v1/nodes/{node}/agents/{name}/purge",
+	"POST /v1/nodes/{node}/agents/{name}/create",
+	"GET /v1/nodes/{node}/agents/{name}/signin",
+	"POST /v1/nodes/{node}/agents/{name}/signin",
+	"DELETE /v1/nodes/{node}/agents/{name}/signin",
+	"POST /v1/nodes/{node}/agents/{name}/signin/code",
 }
 
 func (w *website) handler() http.Handler {
@@ -466,7 +466,7 @@ func (w *website) handler() http.Handler {
 		m.Handle(p, private(calls))
 	}
 	m.Handle("GET /v1/host", private(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		reply(rw, api.HostInfo{Name: w.d.host, MemoryMB: w.d.hostMB, CPUs: w.d.hostCPUs}, nil)
+		reply(rw, api.HostInfo{Name: w.d.node, MemoryMB: w.d.hostMB, CPUs: w.d.hostCPUs}, nil)
 	})))
 	m.HandleFunc("POST /login", w.login)
 	m.HandleFunc("POST /logout", w.logout)
@@ -485,7 +485,7 @@ func (w *website) handler() http.Handler {
 
 	guarded := http.NewCrossOriginProtection().Handler(m)
 	peers, programs := w.d.links.peerHandler(), w.d.tokens.handler(calls)
-	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+	return oldPaths(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		// Only connections that asked for a linked host have verified chains.
 		if len(r.TLS.VerifiedChains) > 0 {
 			peers.ServeHTTP(rw, r)
@@ -509,7 +509,7 @@ func (w *website) handler() http.Handler {
 			return
 		}
 		guarded.ServeHTTP(rw, r)
-	})
+	}))
 }
 
 func status(w http.ResponseWriter, code int, err error) {

@@ -22,7 +22,7 @@ import (
 func member(t *testing.T, name string) *Daemon {
 	t.Helper()
 	d := newDaemon(t)
-	d.host = name
+	d.node = name
 	d.web.addr = "127.0.0.1:0"
 	d.store.put(record{Name: "blog", Type: "claude", Auth: "apikey", MemoryMB: 512, CPUs: 1})
 	t.Cleanup(d.web.stop)
@@ -35,7 +35,7 @@ func link(t *testing.T, a, b *Daemon) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name, err := b.links.join(t.Context(), c.Code); err != nil || name != a.host {
+	if name, err := b.links.join(t.Context(), c.Code); err != nil || name != a.node {
 		t.Fatalf("join: %q %v", name, err)
 	}
 }
@@ -48,7 +48,7 @@ func local(d *Daemon, method, path, body string) (int, string) {
 }
 
 func linkStatus(d *Daemon, name string) string {
-	for _, h := range d.found.Hosts(time.Now()) {
+	for _, h := range d.found.Nodes(time.Now()) {
 		if h.Name == name {
 			return h.Status
 		}
@@ -67,20 +67,20 @@ func TestLinkedHostsControlEachOther(t *testing.T) {
 	}
 	for _, x := range []struct{ from, to *Daemon }{{a, b}, {b, a}, {b, c}, {c, a}, {a, c}} {
 		x.to.store.put(record{Name: "blog", Type: "claude", Auth: "apikey", MemoryMB: 512, CPUs: 1})
-		code, body := local(x.from, "PUT", "/v1/hosts/"+x.to.host+"/agents/blog/limits", `{"memory_mb":300}`)
+		code, body := local(x.from, "PUT", "/v1/nodes/"+x.to.node+"/agents/blog/limits", `{"memory_mb":300}`)
 		if code != 200 || memoryOf(x.to) != 300 {
-			t.Errorf("%s to %s: %d %s", x.from.host, x.to.host, code, body)
+			t.Errorf("%s to %s: %d %s", x.from.node, x.to.node, code, body)
 		}
 	}
 	// Errors from the owning host come back as they are.
-	if code, body := local(a, "PUT", "/v1/hosts/two/agents/nope/limits", `{"memory_mb":300}`); code != 400 || !strings.Contains(body, "no agent called") {
+	if code, body := local(a, "PUT", "/v1/nodes/two/agents/nope/limits", `{"memory_mb":300}`); code != 400 || !strings.Contains(body, "no agent called") {
 		t.Errorf("unknown agent: %d %s", code, body)
 	}
-	if code, _ := local(a, "PUT", "/v1/hosts/nope/agents/blog/limits", `{"memory_mb":300}`); code != 400 {
+	if code, _ := local(a, "PUT", "/v1/nodes/nope/agents/blog/limits", `{"memory_mb":300}`); code != 400 {
 		t.Errorf("unknown host: %d", code)
 	}
 	// A host's own name works too.
-	if code, _ := local(a, "PUT", "/v1/hosts/one/agents/blog/limits", `{"memory_mb":400}`); code != 200 || memoryOf(a) != 400 {
+	if code, _ := local(a, "PUT", "/v1/nodes/one/agents/blog/limits", `{"memory_mb":400}`); code != 200 || memoryOf(a) != 400 {
 		t.Errorf("own name: %d", code)
 	}
 }
@@ -188,7 +188,7 @@ func TestLeaveAndNewKey(t *testing.T) {
 	if linkStatus(a, "two") != "" {
 		t.Error("a host that left is still listed")
 	}
-	if code, _ := local(b, "PUT", "/v1/hosts/one/agents/blog/limits", `{"memory_mb":300}`); code == 200 {
+	if code, _ := local(b, "PUT", "/v1/nodes/one/agents/blog/limits", `{"memory_mb":300}`); code == 200 {
 		t.Error("a host that left can still call")
 	}
 	// "one" made the first key. After a new one, "three" is out, even on the
@@ -196,7 +196,7 @@ func TestLeaveAndNewKey(t *testing.T) {
 	if err := a.links.newKey(); err != nil {
 		t.Fatal(err)
 	}
-	if code, _ := local(c, "PUT", "/v1/hosts/one/agents/blog/limits", `{"memory_mb":300}`); code == 200 || memoryOf(a) != 512 {
+	if code, _ := local(c, "PUT", "/v1/nodes/one/agents/blog/limits", `{"memory_mb":300}`); code == 200 || memoryOf(a) != 512 {
 		t.Error("the old key still works")
 	}
 	c.links.checkAll(t.Context())
@@ -230,7 +230,7 @@ func TestLinksSurviveARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again.host = "two"
+	again.node = "two"
 	if hs := again.links.known(); len(hs) != 1 || hs[0].Name != "one" {
 		t.Fatalf("%+v", hs)
 	}
@@ -246,7 +246,7 @@ func TestLinksSurviveARestart(t *testing.T) {
 	if got := linkStatus(again, "one"); got != "offline" {
 		t.Errorf("after it went away: %q", got)
 	}
-	if code, body := local(again, "PUT", "/v1/hosts/one/agents/blog/limits", `{"memory_mb":300}`); code != 502 || !strings.Contains(body, "nothing was changed") {
+	if code, body := local(again, "PUT", "/v1/nodes/one/agents/blog/limits", `{"memory_mb":300}`); code != 502 || !strings.Contains(body, "nothing was changed") {
 		t.Errorf("command to a host that is away: %d %s", code, body)
 	}
 	if err := again.links.forget("one"); err != nil || linkStatus(again, "one") != "" {

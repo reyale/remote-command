@@ -1,12 +1,12 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
 const REFRESH = 3000;
-const groups = new Map(); // host ID -> section
+const groups = new Map(); // node ID -> section
 const cards = new Map(); // agent key -> list item
 const busy = new Map(); // agent key -> what is happening
 const problems = new Map(); // agent key -> last error
 let host = null;
-let places = []; // hosts and clusters, as last listed
+let nodes = []; // hosts and Kubernetes clusters, as last listed
 let timer = 0;
 let epoch = 0; // drops replies that were overtaken by a change or sign-out
 
@@ -24,8 +24,8 @@ async function call(method, path, body) {
   return data;
 }
 
-const agentPath = (a, sub) => `/v1/hosts/${encodeURIComponent(a.hostID)}/agents/${encodeURIComponent(a.name)}/${sub}`;
-const title = (a) => (a.hostSelf ? a.name : `${a.hostName}/${a.name}`);
+const agentPath = (a, sub) => `/v1/nodes/${encodeURIComponent(a.nodeID)}/agents/${encodeURIComponent(a.name)}/${sub}`;
+const title = (a) => (a.nodeSelf ? a.name : `${a.nodeName}/${a.name}`);
 
 function showLogin() {
   epoch++;
@@ -59,12 +59,12 @@ const isUp = (a) => ["running", "restarting", "started outside agentctl", "build
 function note(a) {
   if (problems.has(a.key)) return problems.get(a.key);
   if (a.state === "failed") return "It kept crashing, so it was stopped. Open Screen to see why, then turn it on again.";
-  if (a.state === "image build failed") return `Its image did not build. See Images under ${a.hostName}, then turn it on again.`;
+  if (a.state === "image build failed") return `Its image did not build. See Images under ${a.nodeName}, then turn it on again.`;
   if (a.state === "building image") return "It starts when its image is built. This can take some minutes.";
   if (a.note && a.live) return a.note;
   if (a.job && a.live) return a.job === "waiting for you" ? "Its job needs an answer from you to go on." : "It is doing a job. See Job.";
   if (a.building && a.live) return "A newer image is being built for it.";
-  if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
+  if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.nodeName} with: agentctl setup ${a.name}`;
   return "";
 }
 
@@ -73,13 +73,13 @@ function place(list, el, i) {
   if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
 }
 
-function render(hosts) {
-  places = hosts;
-  const all = hosts.flatMap((h) =>
-    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, hostTarget: h.target || h.id, hostKind: h.kind, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
+function render(list) {
+  nodes = list;
+  const all = nodes.flatMap((h) =>
+    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, nodeID: h.id, nodeName: h.name, nodeSelf: h.self, nodeTarget: h.target || h.id, nodeKind: h.kind, live: h.self || h.status === "online", nodeMemory: h.memory_mb, nodeCPUs: h.cpus })),
   );
   const keys = new Set(all.map((a) => a.key));
-  const ids = new Set(hosts.map((h) => h.id));
+  const ids = new Set(nodes.map((h) => h.id));
   for (const [map, keep] of [[cards, keys], [groups, ids]]) {
     for (const [k, el] of map) {
       if (!keep.has(k)) {
@@ -88,16 +88,16 @@ function render(hosts) {
       }
     }
   }
-  hosts.forEach((h, i) => {
+  nodes.forEach((h, i) => {
     let g = groups.get(h.id);
     if (!g) {
       g = $("group").content.firstElementChild.cloneNode(true);
       groups.set(h.id, g);
     }
     place($("groups"), g, i);
-    g.host = h;
+    g.node = h;
     const live = h.self || h.status === "online";
-    foldable(g, `host ${h.id}`, h.name);
+    foldable(g, `node ${h.id}`, h.name);
     g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
@@ -124,18 +124,18 @@ function render(hosts) {
     g.querySelector(".images").hidden = !live || !!h.error;
     g.querySelector(".images").onclick = () => openImages(h);
     g.querySelector(".empty").hidden = h.agents.length > 0 || !live || !!h.error;
-    renderAgents(g.querySelector(".agents"), all.filter((a) => a.hostID === h.id));
+    renderAgents(g.querySelector(".agents"), all.filter((a) => a.nodeID === h.id));
   });
   const n = all.filter((a) => a.live && a.state === "running").length;
   const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
   $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
-  renderHealth(hosts, all);
+  renderHealth(all);
   renderNow(all);
   arrive(all);
   document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
 }
 
-// Hosts and agents are closed until tapped. What is open lasts as long as the tab.
+// Nodes and agents are closed until tapped. What is open lasts as long as the tab.
 const open = new Set(JSON.parse(sessionStorage.getItem("open") || "[]"));
 
 function foldable(el, key, name) {
@@ -212,12 +212,12 @@ function renderAgents(list, agents) {
 }
 
 // The pages are #agents, #notifications and #health. #agent/WHERE/NAME opens one
-// agent; notifications on the phone lead there too. #host/WHERE opens one host
+// agent; notifications on the phone lead there too. #node/WHERE opens one node
 // or cluster and closes the others.
 const pages = ["health", "agents", "notifications"]; // the first is shown by default
 let page = "";
 let wanted = null; // the agent to open, once the agents are known
-let wantedHost = null; // the host to open, the same
+let wantedNode = null; // the node to open, the same
 const agentLink = (target, name) => `#agent/${encodeURIComponent(target)}/${encodeURIComponent(name)}`;
 
 function route() {
@@ -231,10 +231,10 @@ function route() {
     history.replaceState(null, "", "#agents"); // so that a reload does not jump again, and the link works twice
   } else {
     page = pages.includes(kind) ? kind : pages[0];
-    if (kind === "host" && rest.length === 1) {
+    if (kind === "node" && rest.length === 1) {
       page = "agents";
       try {
-        wantedHost = decodeURIComponent(rest[0]);
+        wantedNode = decodeURIComponent(rest[0]);
       } catch {} // not one of our links
       history.replaceState(null, "", "#agents");
     }
@@ -259,17 +259,17 @@ function showPage() {
 
 // arrive opens the wanted agent. If it has moved, that is the one of its name.
 function arrive(all) {
-  if (wantedHost !== null) {
-    const h = places.find((h) => (h.target || h.id) === wantedHost);
-    wantedHost = null;
+  if (wantedNode !== null) {
+    const h = nodes.find((h) => (h.target || h.id) === wantedNode);
+    wantedNode = null;
     if (h) {
-      for (const x of places) {
-        if (open.has(`host ${x.id}`) !== (x === h)) groups.get(x.id).querySelector(":scope > .fold .toggle").click();
+      for (const x of nodes) {
+        if (open.has(`node ${x.id}`) !== (x === h)) groups.get(x.id).querySelector(":scope > .fold .toggle").click();
       }
       showPage();
       requestAnimationFrame(() => groups.get(h.id).scrollIntoView({ block: "nearest" }));
     } else {
-      $("missing").textContent = "That host or cluster is not there any more.";
+      $("missing").textContent = "That node is not there any more.";
       $("missing").hidden = false;
     }
   }
@@ -277,7 +277,7 @@ function arrive(all) {
   const { target, name } = wanted;
   wanted = null;
   const named = all.filter((a) => a.name === name);
-  const a = named.find((a) => a.hostTarget === target) || (named.length === 1 ? named[0] : null);
+  const a = named.find((a) => a.nodeTarget === target) || (named.length === 1 ? named[0] : null);
   if (!a) {
     $("missing").textContent = `The agent ${name} is not there any more.`;
     $("missing").hidden = false;
@@ -285,7 +285,7 @@ function arrive(all) {
   }
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   const el = cards.get(a.key);
-  for (const [x, key] of [[groups.get(a.hostID), `host ${a.hostID}`], [el, `agent ${a.key}`]]) {
+  for (const [x, key] of [[groups.get(a.nodeID), `node ${a.nodeID}`], [el, `agent ${a.key}`]]) {
     if (!open.has(key)) x.querySelector(":scope > .fold .toggle").click();
   }
   showPage();
@@ -313,13 +313,13 @@ function ago(t) {
   return t.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
-function eventRow({ target, host, agent, look, text, time, fresh }) {
+function eventRow({ target, node, agent, look, text, time, fresh }) {
   const li = document.createElement("li");
   const a = document.createElement("a");
   const who = document.createElement("strong");
   const state = document.createElement("span");
   a.href = agentLink(target, agent);
-  who.textContent = `${host}/${agent}`;
+  who.textContent = `${node}/${agent}`;
   a.append(who);
   if (time) {
     const t = document.createElement("time");
@@ -347,12 +347,12 @@ function fill(list, rows, make) {
 function renderNow(all) {
   const rows = all
     .filter((a) => a.live && (["waiting for you", "stopped by an error"].includes(a.activity) || ["failed", "image build failed"].includes(a.state)))
-    .map((a) => ({ target: a.hostTarget, host: a.hostName, agent: a.name, look: looks[a.activity || a.state], text: a.activity || (a.state === "failed" ? "kept crashing" : a.state) }));
+    .map((a) => ({ target: a.nodeTarget, node: a.nodeName, agent: a.name, look: looks[a.activity || a.state], text: a.activity || (a.state === "failed" ? "kept crashing" : a.state) }));
   $("now").hidden = !rows.length;
   fill($("now-list"), rows, eventRow);
 }
 
-const events = new Map(); // host ID -> its events, kept while it is offline
+const events = new Map(); // node ID -> its events, kept while it is offline
 let shownEvents = 10;
 let eventsDue = 0;
 let eventsBusy = false;
@@ -365,12 +365,12 @@ async function loadEvents() {
   if (eventsBusy || (!here && Date.now() < eventsDue)) return renderEvents();
   eventsBusy = true;
   eventsDue = Date.now() + 15000;
-  const hosts = places.filter((h) => h.kind !== "k8s"); // a cluster's are with the host that manages it
+  const hosts = nodes.filter((h) => h.kind !== "k8s"); // a cluster's are with the host that manages it
   const missing = [];
   const jobs = hosts.map(async (h) => {
     try {
       if (!h.self && h.status !== "online") throw new Error();
-      events.set(h.id, await call("GET", hostPath(h.id, "events")));
+      events.set(h.id, await call("GET", nodePath(h.id, "events")));
     } catch {
       missing.push(h.name); // off, or runs a version without this
     }
@@ -415,8 +415,8 @@ const cleared = new Set(JSON.parse(localStorage.getItem("cleared") || "[]"));
 async function loadWork() {
   if (workBusy) return;
   workBusy = true;
-  const hosts = places.filter((h) => h.kind !== "k8s" && (h.self || h.status === "online"));
-  const lists = await Promise.all(hosts.map((h) => call("GET", hostPath(h.id, "work")).catch(() => [])));
+  const hosts = nodes.filter((h) => h.kind !== "k8s" && (h.self || h.status === "online"));
+  const lists = await Promise.all(hosts.map((h) => call("GET", nodePath(h.id, "work")).catch(() => [])));
   workBusy = false;
   work = lists.flat();
   renderWork();
@@ -457,9 +457,9 @@ function workRow(w) {
   const li = make("li");
   const moved = w.kind === "move" && w.state === "done";
   const what = {
-    move: `${w.ended ? (moved ? "Moved" : "Move of") : "Moving"} ${w.name} from ${w.host} to ${w.to}`,
-    job: `Job for ${w.host}/${w.name}`,
-    build: `Image ${imageLabel(w.name)} on ${w.host}`,
+    move: `${w.ended ? (moved ? "Moved" : "Move of") : "Moving"} ${w.name} from ${w.node} to ${w.to}`,
+    job: `Job for ${w.node}/${w.name}`,
+    build: `Image ${imageLabel(w.name)} on ${w.node}`,
   }[w.kind] || w.name;
   const top = make("div", "", "top");
   if (w.kind === "build") {
@@ -495,7 +495,7 @@ function workRow(w) {
 
 let pushBusy = false;
 function renderPush(s) {
-  $("push-state").textContent = s.url ? "Notifications are sent to your phone through ntfy." : "Off. They need the free ntfy app, and hold only the names of the host and agent and what happened.";
+  $("push-state").textContent = s.url ? "Notifications are sent to your phone through ntfy." : "Off. They need the free ntfy app, and hold only the names of the node and agent and what happened.";
   $("push-on").hidden = !!s.url;
   $("push-set").hidden = !s.url;
   $("push-topic").textContent = s.url;
@@ -531,26 +531,26 @@ $("push-test").onclick = (e) => push(e.target, "POST", "/v1/notify/test", {}, "S
 $("push-kinds").onchange = () =>
   push($("push-kinds"), "PUT", "/v1/notify/skip", { skip: [...$("push-kinds").querySelectorAll("input:not(:checked)")].map((c) => c.value) }, "Saved.");
 
-function renderHealth(hosts, all) {
+function renderHealth(all) {
   const isLive = (h) => h.self || h.status === "online";
   const wrong = (h) => (h.error ? [h.error] : isLive(h) ? ((h.metrics || {}).conditions || []).map((c) => pressure[c] || c) : []);
-  const bad = hosts.filter((h) => wrong(h).length).length;
-  const off = hosts.filter((h) => !isLive(h)).length;
+  const bad = nodes.filter((h) => wrong(h).length).length;
+  const off = nodes.filter((h) => !isLive(h)).length;
   $("unwell").hidden = !bad;
   $("unwell").textContent = bad;
   $("unwell").setAttribute("aria-label", `${bad} with a problem`);
-  $("verdict").textContent = (bad ? `${bad} of ${hosts.length} need${bad === 1 ? "s" : ""} attention` : off ? "Everything that is online is fine" : "Everything is fine") + (off ? ` · ${off} offline` : "");
+  $("verdict").textContent = (bad ? `${bad} of ${nodes.length} need${bad === 1 ? "s" : ""} attention` : off ? "Everything that is online is fine" : "Everything is fine") + (off ? ` · ${off} offline` : "");
   const list = $("health");
-  while (list.children.length > hosts.length) list.lastChild.remove();
-  hosts.forEach((h, i) => {
+  while (list.children.length > nodes.length) list.lastChild.remove();
+  nodes.forEach((h, i) => {
     let el = list.children[i];
-    if (!el) list.append((el = $("place").content.firstElementChild.cloneNode(true)));
+    if (!el) list.append((el = $("node").content.firstElementChild.cloneNode(true)));
     const live = isLive(h);
     const problems = wrong(h);
     const m = live && h.metrics;
     const link = el.querySelector("h3 a");
     if (link.textContent !== h.name) link.textContent = h.name;
-    link.href = `#host/${encodeURIComponent(h.target || h.id)}`;
+    link.href = `#node/${encodeURIComponent(h.target || h.id)}`;
     el.querySelector(".state").className = `state ${problems.length ? "bad" : live ? "good" : ""}`;
     el.querySelector(".state span").textContent = problems.length ? "needs attention" : live ? "healthy" : h.status;
     el.querySelector(".wrong").textContent = problems.join(" · ");
@@ -581,9 +581,9 @@ function renderHealth(hosts, all) {
     if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
     el.querySelector(".count").textContent = facts.join(" · ");
     const using = all
-      .filter((a) => a.hostID === h.id && live && (a.used_memory_mb || a.state === "moving"))
+      .filter((a) => a.nodeID === h.id && live && (a.used_memory_mb || a.state === "moving"))
       .sort((a, b) => (b.used_memory_mb || 0) - (a.used_memory_mb || 0))
-      .map((a) => a.state === "moving" ? { target: a.hostTarget, name: a.name, cpus: "", memory: "moving…", moving: true } : ({ target: a.hostTarget, name: a.name, cpus: `${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus}`, memory: `${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB` }));
+      .map((a) => a.state === "moving" ? { target: a.nodeTarget, name: a.name, cpus: "", memory: "moving…", moving: true } : ({ target: a.nodeTarget, name: a.name, cpus: `${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus}`, memory: `${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB` }));
     el.querySelector("table").hidden = !using.length;
     fill(el.querySelector("tbody"), using, (u) => {
       const tr = document.createElement("tr");
@@ -613,7 +613,7 @@ function renderHosts(hosts) {
   );
 }
 
-const pressure = { DiskPressure: "low on disk", MemoryPressure: "short of memory", CPUPressure: "CPUs overloaded", PIDPressure: "too many processes", NetworkUnavailable: "a node has no network", NodeNotReady: "a node is not ready" };
+const pressure = { DiskPressure: "low on disk", MemoryPressure: "short of memory", CPUPressure: "CPUs overloaded", PIDPressure: "too many processes", NetworkUnavailable: "a machine has no network", NodeNotReady: "a machine is not ready" };
 const gb = (mb) => Math.round((mb / 1024) * 10) / 10;
 
 async function refresh() {
@@ -621,7 +621,7 @@ async function refresh() {
   const mine = ++epoch;
   try {
     if (!host) host = await call("GET", "/v1/host");
-    const [all, hosts] = await Promise.all([call("GET", "/v1/all"), call("GET", "/v1/hosts")]);
+    const [all, hosts] = await Promise.all([call("GET", "/v1/all"), call("GET", "/v1/nodes")]);
     if (mine !== epoch) return;
     $("host").textContent = host.name;
     render(all);
@@ -697,10 +697,10 @@ async function restart(a) {
 
 const imageLabel = (name) => (name === "base" ? "standard" : name);
 
-// fillImages offers a host's images in a list. It returns whether that worked.
-async function fillImages(select, hostID, chosen, still) {
+// fillImages offers a node's images in a list. It returns whether that worked.
+async function fillImages(select, nodeID, chosen, still) {
   select.replaceChildren(new Option(imageLabel(chosen), chosen));
-  const list = await call("GET", hostPath(hostID, "images")).catch(() => null);
+  const list = await call("GET", nodePath(nodeID, "images")).catch(() => null);
   if (!list || !still()) return;
   const picked = select.value;
   const names = list.map((i) => i.name);
@@ -738,7 +738,7 @@ async function openImages(h) {
     $("images-view").hidden = true;
     $("images-list").hidden = false;
   };
-  const path = (i, sub) => hostPath(h.id, `images/${encodeURIComponent(i.name)}${sub}`);
+  const path = (i, sub) => nodePath(h.id, `images/${encodeURIComponent(i.name)}${sub}`);
   const item = (i) => {
     const li = document.createElement("li");
     const add = (parent, tag, text, cls) => {
@@ -780,7 +780,7 @@ async function openImages(h) {
   const load = async () => {
     let list;
     try {
-      list = await call("GET", hostPath(h.id, "images"));
+      list = await call("GET", nodePath(h.id, "images"));
     } catch (e) {
       if (mine !== imagesFor) return;
       if (e instanceof SignedOut) return showLogin();
@@ -814,11 +814,11 @@ function openLimits(a) {
   $("limits-title").textContent = `Settings for ${title(a)}`;
   $("memory").value = gb(a.memory_mb);
   $("cpus").value = a.cpus;
-  $("limits-hint").textContent = a.hostKind === "k8s"
-    ? `${a.hostName} can give one agent up to ${gb(a.hostMemory)} GB. These apply at once if the cluster allows it.`
-    : `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. These apply at once, without a restart.`;
+  $("limits-hint").textContent = a.nodeKind === "k8s"
+    ? `${a.nodeName} can give one agent up to ${gb(a.nodeMemory)} GB. These apply at once if the cluster allows it.`
+    : `${a.nodeName} has ${gb(a.nodeMemory)} GB and ${a.nodeCPUs} CPUs. These apply at once, without a restart.`;
   $("limits-error").textContent = "";
-  fillImages($("image"), a.hostID, a.image || "base", () => limitsFor === a);
+  fillImages($("image"), a.nodeID, a.image || "base", () => limitsFor === a);
   $("limits").showModal();
 }
 $("limits-cancel").onclick = () => $("limits").close();
@@ -840,7 +840,7 @@ $("limits-form").onsubmit = async (e) => {
 };
 
 // elsewhere lists where an agent could go.
-const elsewhere = (a) => places.filter((h) => h.target && h.id !== a.hostID && (h.self || h.status === "online"));
+const elsewhere = (a) => nodes.filter((h) => h.target && h.id !== a.nodeID && (h.self || h.status === "online"));
 
 let jobFor = 0; // counts openings of the dialog
 async function openJob(a) {
@@ -917,7 +917,7 @@ function openMove(a, target) {
   showOld(null);
   $("move").showModal();
 }
-// An agent can be dragged to another host: by its header with a mouse, by its grip
+// An agent can be dragged to another node: by its header with a mouse, by its grip
 // with a finger, so that the page still scrolls. Browsers have no drag and drop of
 // their own for touch. Dropping it only opens the dialog.
 const draggable = (card) => !card.querySelector(".move").hidden && !card.querySelector(".move").disabled;
@@ -948,7 +948,7 @@ window.addEventListener("pointerup", (e) => {
   const swallow = (c) => c.stopPropagation();
   window.addEventListener("click", swallow, { capture: true, once: true });
   setTimeout(() => window.removeEventListener("click", swallow, true));
-  if (over) openMove(agent, over.host.target);
+  if (over) openMove(agent, over.node.target);
 });
 window.addEventListener("pointercancel", (e) => drag && e.pointerId === drag.id && drop());
 window.addEventListener("blur", () => drag && drop());
@@ -962,7 +962,7 @@ function lift() {
   document.body.append(drag.ghost);
   document.body.classList.add("dragging");
   drag.card.classList.add("lifted");
-  for (const g of groups.values()) g.classList.toggle("target", drag.targets.has(g.host.target));
+  for (const g of groups.values()) g.classList.toggle("target", drag.targets.has(g.node.target));
   const scroll = () => {
     if (!drag || !drag.ghost) return;
     const edge = 70;
@@ -979,9 +979,9 @@ function lift() {
 function hover() {
   const at = document.elementFromPoint(drag.x, drag.y);
   const g = at && at.closest(".group");
-  drag.over = g && drag.targets.has(g.host.target) ? g : null;
+  drag.over = g && drag.targets.has(g.node.target) ? g : null;
   for (const x of groups.values()) x.classList.toggle("over", x === drag.over);
-  drag.ghost.textContent = drag.over ? `Move ${drag.agent.name} to ${drag.over.host.name}` : drag.agent.name;
+  drag.ghost.textContent = drag.over ? `Move ${drag.agent.name} to ${drag.over.node.name}` : drag.agent.name;
   drag.ghost.style.left = `${Math.min(drag.x + 12, innerWidth - drag.ghost.offsetWidth - 8)}px`;
   drag.ghost.style.top = `${drag.y - 44}px`; // where a finger does not cover it
 }
@@ -1069,17 +1069,17 @@ $("remove-form").onsubmit = (e) => {
 };
 
 let adding = 0; // counts openings of the dialog, so that late replies are dropped
-const hostPath = (id, sub) => `/v1/hosts/${encodeURIComponent(id)}/${sub}`;
+const nodePath = (id, sub) => `/v1/nodes/${encodeURIComponent(id)}/${sub}`;
 
 const home = (path) => path.replace(/^\/home\/[^/]+(?=\/|$)/, "~");
 
-// openAdd asks for a new agent on a host, or for the sign-in of the given one.
-async function openAdd(host, agent) {
+// openAdd asks for a new agent on a node, or for the sign-in of the given one.
+async function openAdd(node, agent) {
   const mine = ++adding;
   $("add-form").reset();
   $("add-form").hidden = false;
   $("code-form").hidden = true;
-  $("add-title").textContent = agent ? `Sign in ${title(agent)}` : `Add an agent on ${host.name}`;
+  $("add-title").textContent = agent ? `Sign in ${title(agent)}` : `Add an agent on ${node.name}`;
   $("add-ok").textContent = agent ? "Sign in" : "Add";
   $("add-error").textContent = "";
   $("add-new").hidden = $("add-pick").hidden = !!agent;
@@ -1091,9 +1091,9 @@ async function openAdd(host, agent) {
     $("add-url").hidden = !other;
     $("add-url").required = other;
     const from = $("add-repo").value;
-    if (from && host && host.kind === "k8s") {
+    if (from && node && node.kind === "k8s") {
       $("add-from").textContent = "Looking up its address…";
-      call("GET", hostPath(host.id, `origin?repo=${encodeURIComponent(from)}`)).then(
+      call("GET", nodePath(node.id, `origin?repo=${encodeURIComponent(from)}`)).then(
         (o) => {
           if (mine !== adding || $("add-repo").value !== from) return;
           const n = o.unpushed;
@@ -1127,17 +1127,17 @@ async function openAdd(host, agent) {
   methods();
   $("add-form").onsubmit = (e) => {
     e.preventDefault();
-    submitAdd(mine, host, agent, type());
+    submitAdd(mine, node, agent, type());
   };
   if (!$("add").open) $("add").showModal();
   if (agent) {
     // A phone may have reloaded this page while the sign-in page was open.
     const s = await call("GET", agentPath(agent, "signin")).catch(() => null);
-    if (s && s.state === "working" && mine === adding) followSignIn(mine, agent, () => openAdd(host, agent));
+    if (s && s.state === "working" && mine === adding) followSignIn(mine, agent, () => openAdd(node, agent));
     return;
   }
-  fillImages($("add-image"), host.id, "base", () => mine === adding);
-  const repos = await call("GET", hostPath(host.id, "repos")).catch(() => []);
+  fillImages($("add-image"), node.id, "base", () => mine === adding);
+  const repos = await call("GET", nodePath(node.id, "repos")).catch(() => []);
   if (mine !== adding || $("add-url").value) return;
   if (repos.length) {
     const group = (label, options) => {
@@ -1150,7 +1150,7 @@ async function openAdd(host, agent) {
     // Repositories with the same name are told apart by their folder.
     const label = (r, i) => (names.filter((n) => n === names[i]).length > 1 ? `${names[i]} (${home(r.slice(0, r.lastIndexOf("/")))})` : names[i]);
     $("add-repo").replaceChildren(
-      group(`Repositories found on ${host.kind === "k8s" ? host.via || $("host").textContent : host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
+      group(`Repositories found on ${node.kind === "k8s" ? node.via || $("host").textContent : node.name}`, repos.map((r, i) => new Option(label(r, i), r))),
       group("Somewhere else", [new Option("Git address…", "")]),
     );
     $("add-repo").selectedIndex = 0;
@@ -1158,7 +1158,7 @@ async function openAdd(host, agent) {
   show();
 }
 
-async function submitAdd(mine, host, agent, type) {
+async function submitAdd(mine, node, agent, type) {
   const fail = (e) => {
     if (e instanceof SignedOut) {
       $("add").close();
@@ -1179,8 +1179,8 @@ async function submitAdd(mine, host, agent, type) {
       const name = $("add-name").value;
       const path = `agents/${encodeURIComponent(name)}`;
       $("add-ok").textContent = "Cloning…";
-      const a = await call("POST", hostPath(host.id, `${path}/create`), { type, repo: $("add-repo").value || $("add-url").value.trim(), image: $("add-image").value });
-      agent = { ...a, hostID: host.id, hostName: host.name, hostSelf: host.self, key: `${host.id}/${name}` };
+      const a = await call("POST", nodePath(node.id, `${path}/create`), { type, repo: $("add-repo").value || $("add-url").value.trim(), image: $("add-image").value });
+      agent = { ...a, nodeID: node.id, nodeName: node.name, nodeSelf: node.self, key: `${node.id}/${name}` };
       refresh();
       if (a.auth) {
         // It was removed earlier and is still signed in.
@@ -1193,7 +1193,7 @@ async function submitAdd(mine, host, agent, type) {
       $("add-name").required = $("add-url").required = false;
       $("add-form").onsubmit = (e) => {
         e.preventDefault();
-        submitAdd(mine, host, agent, type);
+        submitAdd(mine, node, agent, type);
       };
     }
     $("add-ok").textContent = "Signing in…";

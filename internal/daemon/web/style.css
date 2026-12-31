@@ -153,8 +153,8 @@ legend { padding: 0; font-weight: 500; }
 fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 #verdict { font-size: 1.0625rem; font-weight: 600; margin-bottom: 14px; }
 #health { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.place { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
-.place .wrong { color: var(--bad); margin-top: 6px; }
+.node { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; min-width: 0; }
+.node .wrong { color: var(--bad); margin-top: 6px; }
 .meters { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 12px; align-items: center; margin: 12px 0; font-size: .9375rem; }
 .meter { display: contents; }
 .meter .value { text-align: right; font-variant-numeric: tabular-nums; }
@@ -162,10 +162,10 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 .bar-track i { display: block; height: 100%; width: 0; border-radius: 0 4px 4px 0; background: var(--accent); }
 .meter.over .bar-track i { background: var(--bad); }
 .meter.over .value { color: var(--bad); font-weight: 600; }
-.place table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .9375rem; font-variant-numeric: tabular-nums; }
-.place th { color: var(--soft); font-weight: 500; }
-.place th, .place td { text-align: right; padding: 8px 0 8px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
-.place :is(th, td):first-child { text-align: left; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+.node table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .9375rem; font-variant-numeric: tabular-nums; }
+.node th { color: var(--soft); font-weight: 500; }
+.node th, .node td { text-align: right; padding: 8px 0 8px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
+.node :is(th, td):first-child { text-align: left; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
 #job-last { margin-top: 12px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
 #job .state { white-space: normal; }
 #job-text { margin-top: 6px; color: var(--soft); overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
@@ -174,14 +174,14 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 #job textarea { width: 100%; }
 #job .check { margin: 12px 0 0; }
 #job .hint { margin-top: 10px; }
-.place { position: relative; }
-.place:hover { border-color: var(--soft); }
-.place h3 a { color: inherit; text-decoration: none; }
-.place h3 a::before { content: ""; position: absolute; inset: 0; border-radius: 12px; }
-.place h3 a::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 2px 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
-.place h3 a:focus-visible { outline: none; }
-.place h3 a:focus-visible::before { outline: 2px solid var(--accent); }
-.place td a { position: relative; }
+.node { position: relative; }
+.node:hover { border-color: var(--soft); }
+.node h3 a { color: inherit; text-decoration: none; }
+.node h3 a::before { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.node h3 a::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 0 2px 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.node h3 a:focus-visible { outline: none; }
+.node h3 a:focus-visible::before { outline: 2px solid var(--accent); }
+.node td a { position: relative; }
 .grip { position: relative; z-index: 1; align-self: center; flex: none; width: 14px; height: 20px; margin-left: 2px; cursor: grab; touch-action: none; background: radial-gradient(circle, var(--soft) 1.6px, transparent 2px) 0 0 / 7px 7px; }
 .grip::before { content: ""; position: absolute; inset: -12px -14px; } /* large enough for a finger */
 .dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
@@ -207,5 +207,5 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 @keyframes pulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { :is(.state.busy, .state.move) i { animation: none; } }
 .agent.moving { background: color-mix(in srgb, var(--move) 10%, var(--card)); border-color: var(--move); }
-.place tr.moving :is(td, a) { color: var(--move); }
+.node tr.moving :is(td, a) { color: var(--move); }
 #work-list li:has(.state.move) .bar-track i { background: var(--move); }

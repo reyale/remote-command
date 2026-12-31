@@ -24,7 +24,7 @@ const (
 
 // Agent is an agent's settings plus its live state.
 type Agent struct {
-	Host          string  `json:"host"`
+	Node          string  `json:"node"`
 	Name          string  `json:"name"`
 	Type          string  `json:"type"`
 	Auth          string  `json:"auth"`
@@ -52,7 +52,7 @@ const (
 	ActivityError   = "stopped by an error"
 )
 
-// MoveRequest names where an agent goes, by api.Host.Target.
+// MoveRequest names where an agent goes, by api.Node.Target.
 type MoveRequest struct {
 	Target string `json:"target"`
 	// Replace allows deleting an old copy of the agent there. It is the Check of
@@ -78,8 +78,8 @@ type MoveStatus struct {
 // building an image.
 type Work struct {
 	Kind     string    `json:"kind"`   // "move", "job" or "build"
-	Target   string    `json:"target"` // Host.Target of where it happens
-	Host     string    `json:"host"`
+	Target   string    `json:"target"` // Node.Target of where it happens
+	Node     string    `json:"node"`
 	Name     string    `json:"name"`  // of the agent or image
 	State    string    `json:"state"` // "done", "failed", or anything else while under way
 	Message  string    `json:"message,omitempty"`
@@ -95,7 +95,7 @@ type Work struct {
 // Message is from one agent to another. Nothing says whether it will be answered.
 type Message struct {
 	ID   string    `json:"id"`
-	From string    `json:"from"`         // HOST/NAME, set by the sender's daemon
+	From string    `json:"from"`         // NODE/NAME, set by the sender's daemon
 	Re   string    `json:"re,omitempty"` // ID of the message that this answers
 	Sent time.Time `json:"sent"`
 	Text string    `json:"text"`
@@ -172,8 +172,8 @@ type NotifySkip struct {
 // ones, also those that were not sent anywhere.
 type Event struct {
 	Time   time.Time `json:"time"`
-	Target string    `json:"target"` // Host.Target of where the agent was
-	Host   string    `json:"host"`
+	Target string    `json:"target"` // Node.Target of where the agent was
+	Node   string    `json:"node"`
 	Agent  string    `json:"agent"`
 	Kind   string    `json:"kind"`
 }
@@ -305,9 +305,10 @@ type WebStatus struct {
 	Fingerprint string   `json:"fingerprint,omitempty"` // of the root certificate
 }
 
-// Host is this host or one heard on the network. Until hosts are linked, all of
-// it is only what the other host claims.
-type Host struct {
+// Node is a place for agents: a host, or a Kubernetes cluster as a whole. A host
+// may also be one only heard on the network. Until hosts are linked, all of it is
+// what the other host claims.
+type Node struct {
 	ID       string    `json:"id"`
 	Target   string    `json:"target,omitempty"` // what to give as MoveRequest.Target; the same on every host
 	Name     string    `json:"name"`
@@ -323,7 +324,7 @@ type Host struct {
 	Metrics  *Metrics  `json:"metrics,omitempty"`
 }
 
-// Metrics is how busy a host is.
+// Metrics is how busy a node is.
 type Metrics struct {
 	CPUPercent   float64  `json:"cpu_percent"` // of all its CPUs together
 	Load         float64  `json:"load"`        // over one minute
@@ -341,10 +342,10 @@ const (
 	NodeNotReady   = "NodeNotReady" // clusters only
 )
 
-// HostAgents is a host with its agents. For a linked host that cannot be reached
+// NodeAgents is a node with its agents. For one that cannot be reached
 // they are the last ones known.
-type HostAgents struct {
-	Host
+type NodeAgents struct {
+	Node
 	MemoryMB int64     `json:"memory_mb"`
 	CPUs     int       `json:"cpus"`
 	Agents   []Agent   `json:"agents"`
@@ -436,11 +437,11 @@ func NewClient(socket string) *Client {
 	}}}
 }
 
-// AgentPath builds an API path for one agent, given as "name" or "host/name".
+// AgentPath builds an API path for one agent, given as "name" or "node/name".
 func AgentPath(name, sub string) string {
 	p := "/v1/agents/"
-	if host, n, ok := strings.Cut(name, "/"); ok {
-		p, name = "/v1/hosts/"+url.PathEscape(host)+p[3:], n
+	if node, n, ok := strings.Cut(name, "/"); ok {
+		p, name = "/v1/nodes/"+url.PathEscape(node)+p[3:], n
 	}
 	p += url.PathEscape(name)
 	if sub != "" {

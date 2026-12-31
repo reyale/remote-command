@@ -1,11 +1,260 @@
 # agentctl
 
-Runs Claude, Codex and Antigravity (agy) agents in Docker containers that
-survive reboots, resume their conversation, and can be attached to from a
-terminal. Agents signed in with a vendor account can also be used from that
-vendor's phone app.
+Runs Claude, Codex and Antigravity (agy) agents across a cluster of your own machines
+and Kubernetes clusters, and manages them all as one.
 
-This is an early version.
+- **One cluster, no central server.** Hosts find each other on the local network, and
+  linking them takes one code. From then on any host can manage the agents on all of them.
+- **Hosts and Kubernetes side by side.** A Kubernetes cluster is one more node for agents,
+  next to your hosts, with the same commands and the same website.
+- **Agents that move and talk.** A Claude agent can move to another node with its
+  conversation and files, and Claude agents can message each other wherever they run.
+- **Agents that last.** Each runs in a container of its own, comes back after a crash or
+  reboot, and resumes its conversation.
+- **Within reach.** Attach from a terminal, or use the website from your phone. Claude
+  agents can also notify you there when they are done or need an answer. Agents signed in
+  with a vendor account can work with that vendor's phone app too.
+
+**How it is built:** [Architecture](#architecture)
+
+**Using it:** [Install](#install) · [Use](#use) · [Kubernetes](#kubernetes) ·
+[Moving an agent](#moving-an-agent) · [Website](#website) · [Notifications](#notifications) ·
+[One-off jobs](#one-off-jobs) · [Messages between agents](#messages-between-agents) ·
+[REST API](#rest-api-for-your-own-programs) · [Other hosts](#other-hosts) ·
+[Tests](#tests)
+
+## Architecture
+
+Agents run on **nodes**, and a node is either a host or a whole Kubernetes cluster. **Hosts
+and Kubernetes clusters are on the same level**: a cluster is not something inside a host,
+but one more node next to it. What Kubernetes itself calls nodes, the machines inside a
+cluster, agentctl leaves to Kubernetes. An agent on another node is
+`NODE/NAME`, and `agentctl nodes` lists them all.
+
+```mermaid
+flowchart TB
+  you[You: command line or website] --> magus & robo & k8s
+  subgraph magus[magus: host]
+    direction TB
+    m1[magus/blog]
+    m2[magus/shop]
+  end
+  subgraph robo[robo: host]
+    direction TB
+    r1[robo/docs]
+  end
+  subgraph k8s[k8s: Kubernetes cluster]
+    direction TB
+    k1[k8s/api]
+    k2[k8s/tests]
+  end
+```
+
+| | Host | Kubernetes cluster |
+| --- | --- | --- |
+| Agents are named | `magus/blog` | `k8s/blog` |
+| Commands, website and REST API | the same | the same, but it cannot share a folder of yours (`--dir`) |
+| An agent is | a Docker container | a StatefulSet with one pod |
+| Its files are in | a Docker volume and a folder on the host | a volume in the cluster |
+| Claude agents can move to | any other node | any other node |
+| Managed by | its own daemon | the daemon of a host that can reach it, with `kubectl` |
+
+The last row is the one real difference. No daemon runs in a cluster, so a host's
+daemon speaks for it. If that host is off, the cluster's agents keep running but
+cannot be managed.
+
+### How it is connected
+
+Every host runs one daemon, which owns the agents on that host and in the clusters that
+it manages. There is no central server and no database: hosts that are linked talk to
+each other directly, and any of them can be used to manage every node.
+
+```mermaid
+flowchart TB
+  cli[agentctl<br>command line] -->|Unix socket| d1
+  web[Website<br>on phone or computer] -->|HTTPS + password| d1
+  prog[Your own programs<br>such as a cron job] -->|HTTPS + token| d1
+  subgraph magus[Host magus]
+    d1[agentctl daemon] -->|docker| a1[Agent<br>claude in tmux]
+    d1 -->|docker| a2[Agent<br>codex in tmux]
+  end
+  subgraph robo[Host robo]
+    d2[agentctl daemon] -->|docker| a3[Agent]
+  end
+  subgraph k8s[Kubernetes cluster]
+    a4[Agent<br>pod + volume]
+  end
+  d1 <---->|HTTPS: commands| d2
+  d1 <-...->|UDP: status| d2
+  d1 ---->|kubectl| a4
+  d1 ---->|push| ntfy[ntfy<br>on your phone]
+```
+
+### The parts
+
+| Part | What it is |
+| --- | --- |
+| Daemon | One per host: a Go program, which is also the command line, run as a systemd user service. The only thing that changes agents |
+| Agent | A container that runs one vendor CLI in tmux, with a home volume and a clone of a repository |
+| Engine | How the daemon runs containers: the `docker` or the `kubectl` command. The rest of the daemon does not know which |
+| Node | A host or a Kubernetes cluster, on the same level. Each has its own list of agents |
+| Image | The standard image with git, tmux and the vendor CLIs, or a recipe that adds to it |
+
+The code uses Go's standard library only. The website is plain HTML, CSS and JavaScript
+inside the program.
+
+### One place for changes
+
+The command line, the website, linked hosts and any program of yours all make the same
+REST calls to a daemon. They differ in how they prove themselves and in what they may ask:
+
+| Caller | Comes in by | Proves itself with | May do |
+| --- | --- | --- | --- |
+| Command line | Unix socket `agentctl.sock` | being your user on that host | everything |
+| Website | HTTPS, port 7443 | password, then a cookie | a fixed list of calls (`webCalls`) |
+| Your own programs, such as a nightly cron job | HTTPS, port 7443 | token | a shorter list (`tokenCalls`) |
+| Linked hosts | HTTPS, port 7443 | certificate signed with the shared key | manage agents, read the host's state, build images |
+
+Each agent has a lock, so two callers cannot change it at the same time. A call for an
+agent elsewhere, `/v1/nodes/NODE/agents/NAME/...`, goes on to the daemon that owns it,
+which takes the lock there:
+
+```mermaid
+sequenceDiagram
+  participant P as Phone
+  participant M as magus: daemon
+  participant R as robo: daemon
+  participant D as robo: Docker
+  P->>M: PUT /v1/nodes/robo/agents/blog/state (cookie)
+  M->>R: PUT /v1/agents/blog/state (certificate)
+  R->>R: lock blog, save "on"
+  R->>D: create or start the container
+  R-->>M: done
+  M-->>P: done
+  R-)M: new status (multicast)
+```
+
+Attaching is the exception. The daemon only says which command to run (`docker exec` or
+`kubectl exec` of `tmux attach`), and the command line runs it itself, over ssh if the
+agent is on another host. So a restart of the daemon does not end it.
+
+### Inside an agent
+
+```
+tini
+└─ agent-start          keeps the tmux session; ends when the CLI does
+   └─ tmux "main"
+      └─ agent-run      picks the arguments: which conversation, remote control
+         └─ claude | codex | agy
+```
+
+| In the container | From | Holds |
+| --- | --- | --- |
+| `/home/agent` | the agent's own Docker volume | login, conversations, current session ID, mailbox |
+| the clone, at the same path as on the host | `~/agents/NAME` | the agent's work |
+| `/run/agentctl` | the daemon's `activity/NAME` folder | what the agent is doing, and its calls to the daemon |
+
+In a cluster the first two are on one volume, with the clone at `/work`, and the daemon
+follows the third through `kubectl`.
+
+- **Restarts.** The container is made with `--restart unless-stopped`, so Docker itself
+  brings agents back after a crash or reboot, and they do not need the daemon to run.
+  `agent-run` then resumes the saved conversation. The daemon stops an agent that
+  restarts five times in ten minutes and marks it `failed`.
+- **Activity.** Claude's hooks write one word, such as `working` or `done`, to
+  `/run/agentctl/activity`. The daemon reads it once a second. Notifications, jobs, the
+  colours on the website and the choice of when to announce a message all follow from it.
+  Codex and agy have no such hooks here, so only their containers' state is known.
+- **Scripts.** The daemon puts its own copy of these scripts into every container that it
+  makes, so that they match its version without a new image.
+- **Typing.** Prompts from the website, jobs and message notices are typed into tmux, as
+  you would when attached.
+
+### What is stored, and where
+
+Docker or Kubernetes is always asked what is running. The daemon only stores what it
+cannot ask, in `~/.local/share/agentctl`, readable by you alone:
+
+| File | Holds |
+| --- | --- |
+| `agents.json` | each agent's type, folder, image and limits, and whether it should be on |
+| `links.json` | linked hosts, and the shared root certificate **with its key** |
+| `ca.pem`, `host-id` | this host's own root certificate and key, before linking; its random ID |
+| `web.json`, `tokens.json` | hashes of the password, sessions and tokens |
+| `notify.json`, `events.json` | the ntfy address and topic; the last 200 events |
+| `jobs.json` | each agent's latest job, so that jobs go on after a restart of the daemon |
+| `images/` | recipes |
+| `clusters.json`, `clusters/NAME/` | known clusters, and the agents of each |
+
+When it starts, the daemon compares `agents.json` with Docker. It makes containers that
+are missing and stops those that should be off. If you stop or start one with `docker`
+yourself, it shows that and leaves it while it runs. Progress of moves and image builds
+is only in memory.
+
+### Between hosts
+
+Two channels, for two kinds of information:
+
+| | Announcements | Commands |
+| --- | --- | --- |
+| How | UDP multicast, every 5 seconds and after a change | HTTPS, directly to one host |
+| Carries | host name, ID, port and load; names, types, states and usage of agents | changes, logs, screens, settings, recipes, moves, messages |
+| Protected | no: anyone on the network can read or fake it | encrypted, and both sides prove that they are linked |
+| Used for | finding hosts and showing news at once | everything that matters |
+
+- An announcement is a small binary message that starts with `AGCT`. It never grants
+  anything. A host that hears a new one connects over HTTPS and checks the certificate,
+  which names the host's ID.
+- Linked hosts also check each other over HTTPS every 5 seconds. That brings the full list
+  of agents, corrects anything faked, and keeps linking alive where multicast is blocked.
+- The password, the notification settings and the recipes are the same on all linked
+  hosts. They spread with those checks: each has a version, and the higher one wins. No
+  host is in charge, so any may be asleep or off.
+- Images are not sent between hosts. Each host builds them from the recipe.
+
+### Features on top
+
+- **Moves.** The two daemons agree first and the new host prepares the image, while the
+  agent still works. Then it is stopped, and its home and clone go as one HTTPS request.
+  Both sides count files and bytes. The original is marked as removed before the new one
+  starts, so the two never run together, and is deleted once the new one runs.
+- **Jobs.** The daemon looks at each job once a second: turn the agent on, wait for `ready`,
+  type the text, wait for `done`, turn it off.
+- **Messages.** `agent-msg` leaves a file in `/run/agentctl/out`. The daemon delivers it to the
+  mailbox in the other agent's home, through that agent's host if needed, and puts the
+  result in `/run/agentctl/in`. The sender's name comes from the daemon, not from the agent.
+- **Kubernetes.** The daemon runs `kubectl` on the host, and nothing of agentctl's is
+  installed in the cluster apart from the agents. An agent that is off has no pod. Signing
+  in and looking at its files then use a short-lived tool pod on its volume.
+- **Load figures** come from `/proc` and the containers' cgroups, read every 5 seconds.
+
+### What protects what
+
+- Agents are treated as untrusted. Containers get no Linux capabilities, no Docker socket,
+  no push credentials and no access to your home folder. What an agent writes for the
+  daemon is checked, and it cannot point the daemon at other files.
+- Limits default to half the host's memory and CPUs per agent.
+- Agents do have internet access, and their containers can reach your local network.
+- The website refuses public addresses and has no calls for sharing folders, writing
+  recipes or changing where notifications go.
+- **Linked hosts trust each other fully.** Taking over one is enough to control the agents
+  on all of them.
+- Anyone who can use the daemon's socket or Docker effectively controls the host.
+
+### Where to look in the code
+
+| Path | |
+| --- | --- |
+| `cmd/agentctl` | the command line, and installing the service |
+| `internal/api` | the types and client that both sides share |
+| `internal/daemon/server.go`, `daemon.go`, `store.go` | the API, an agent's life, what is saved |
+| `internal/daemon/engine.go`, `docker.go`, `kube.go` | Docker and Kubernetes |
+| `internal/daemon/discovery.go`, `status.go`, `links.go` | announcements, linking, passing calls on |
+| `internal/daemon/web.go`, `web/`, `tokens.go`, `cert.go` | the website, tokens and certificates |
+| `internal/daemon/cluster.go`, `scout.go` | managing and finding clusters |
+| `internal/daemon/images.go`, `recipes.go` | building images, sharing recipes |
+| `internal/daemon/move.go`, `jobs.go`, `messages.go`, `activity.go`, `notify.go` | the features above |
+| `images/base` | the standard image, and the scripts inside every agent |
 
 ## Install
 
@@ -33,6 +282,13 @@ credentials, so fetch their commits from there, review them and push yourself.
 Run git in your own copy, not in the agent's: an agent can change its clone's git
 settings, and those can make git run programs as you.
 
+How each kind of agent can sign in:
+
+| Sign-in | Claude | Codex | agy |
+| --- | --- | --- | --- |
+| Vendor account, with remote control | yes | not built yet | yes |
+| API key, terminal only | yes | yes | yes |
+
 To take an agent's work, add its clone as a remote once, then fetch and review:
 
 ```
@@ -46,7 +302,7 @@ git merge blog/main
 adding it again picks them up. `agentctl remove blog --purge` deletes them too,
 after listing commits you have not fetched.
 
-`agentctl doctor` checks every linked host for things that stop agents from
+`agentctl doctor` checks every node for things that stop agents from
 running unattended: start at boot, disk space, old images and crashed agents. It
 also mentions hosts that sleep when idle, since their agents pause meanwhile.
 
@@ -64,7 +320,7 @@ conversation.
 `agentctl ls` and the website show what each Claude agent is doing: ready,
 working, waiting for you, done, or stopped by an error.
 
-`agentctl top` shows how busy each host and agent is, and how much of each host is
+`agentctl top` shows how busy each node and agent is, and how much of each node is
 promised to agents. The figures are the kernel's own, from the places Prometheus's
 node_exporter and cAdvisor read, and hosts put theirs in their announcements. A
 host's condition is named as in Kubernetes: `DiskPressure` (under 5% free),
@@ -75,8 +331,8 @@ To give agents more tools, write a recipe: a Dockerfile that adds to the standar
 image.
 
 ```sh
-agentctl image edit node            # opens your editor; or --file FILE
-agentctl set blog --image node      # or: agentctl add blog --image node ...
+agentctl image edit nodejs          # opens your editor; or --file FILE
+agentctl set blog --image nodejs    # or: agentctl add blog --image nodejs ...
 agentctl restart blog
 agentctl image ls                   # what is built where, and who uses it
 ```
@@ -86,7 +342,7 @@ not sent: a host builds one when an agent there is turned on or restarted and th
 image is missing, its recipe changed or the standard image is newer. Until that is
 done a running agent keeps going, and if it fails the agent uses its older image. If
 a recipe is edited on two hosts that are out of contact, one edit wins and the other
-is kept under a name such as `node-laptop`. Recipes are also plain files in
+is kept under a name such as `nodejs-laptop`. Recipes are also plain files in
 `~/.local/share/agentctl/images`. Keep passwords and keys out of them.
 
 ## Kubernetes
@@ -95,7 +351,7 @@ Agents can also run in a Kubernetes cluster. One that runs on a host with agentc
 shows up by itself, next to your hosts, on the website and on linked hosts too.
 
 ```sh
-agentctl hosts                      # lists clusters as well
+agentctl nodes                      # lists clusters as well
 agentctl add k8s/blog --type claude --repo ~/dev/blog
 agentctl attach k8s/blog            # and on, off, logs, set, sessions, remove ...
 agentctl fetch k8s/blog             # in your own copy: brings in its commits
@@ -149,26 +405,6 @@ The website has a **Move** button for the same.
 - This works for Claude agents with a clone of their own. An agent that shares one of
   your folders (`--dir`) stays where it is.
 
-To hear about it on your phone, use [ntfy](https://ntfy.sh):
-
-```
-agentctl notify https://ntfy.sh            # makes up a secret topic; subscribe to it in the app
-agentctl notify test
-agentctl notify off
-```
-
-You get a message when a prompt goes unanswered for a few seconds, when work that
-took over a minute is done, when an error ends it, and when any agent keeps
-crashing. Messages hold the host's and agent's names, what happened and a link to
-the agent on the website, nothing from the conversation. On ntfy.sh, anyone who knows the topic can read them. Your
-own server works too: `agentctl notify https://ntfy.example.com/agents --token`.
-The setting is shared with linked hosts.
-
-| Sign-in | Claude | Codex | agy |
-| --- | --- | --- | --- |
-| Vendor account, with remote control | yes | not built yet | yes |
-| API key, terminal only | yes | yes | yes |
-
 ## Website
 
 ```
@@ -179,14 +415,14 @@ agentctl web off
 
 It has three pages, and opens with Health. Notifications lists what your agents finished, asked or ran into,
 with a link to each agent, and chooses what is sent to your phone. Tapping a message
-on the phone opens the agent too. Health shows how busy each host and cluster is and
+on the phone opens the agent too. Health shows how busy each node is and
 which agents use the most; tap one to open its agents.
 
 Moves, jobs and image builds that are under way are shown at the top of Agents, with how
 far they are, and for an hour how they ended. An agent is blue while it
 moves.
 
-Agents lists the agents and can move them, by dragging one to another host or cluster
+Agents lists the agents and can move them, by dragging one to another node
 or with Move. It can also turn them on or off, restart them, change their
 limits or image, and switch between a Claude agent's conversations. Screen shows an
 agent's terminal and lets you type into it and answer its prompts, so whoever has
@@ -205,10 +441,27 @@ Browsers warn about its certificate until you install the host's root
 certificate, which the sign-in page links to. Compare its fingerprint with
 `agentctl web` first. It can only vouch for private addresses and local names.
 
+## Notifications
+
+To hear from your agents on your phone, use [ntfy](https://ntfy.sh):
+
+```
+agentctl notify https://ntfy.sh            # makes up a secret topic; subscribe to it in the app
+agentctl notify test
+agentctl notify off
+```
+
+You get a message when a prompt goes unanswered for a few seconds, when work that
+took over a minute is done, when an error ends it, and when any agent keeps
+crashing. Messages hold the host's and agent's names, what happened and a link to
+the agent on the website, nothing from the conversation. On ntfy.sh, anyone who knows the topic can read them. Your
+own server works too: `agentctl notify https://ntfy.example.com/agents --token`.
+The setting is shared with linked hosts.
+
 ## One-off jobs
 
 ```
-agentctl job blog "Update the dependencies, run the tests and push a branch"
+agentctl job blog "Update the dependencies, run the tests and commit"
 agentctl job blog                # how it goes, then the agent's last message
 ```
 
@@ -225,12 +478,12 @@ error code if it failed. An agent that was on already stays on.
 
 ## Messages between agents
 
-Claude agents can find and message each other, on any linked host or cluster. They are
+Claude agents can find and message each other, on any node. They are
 told how when they start, so you can just say "ask the shop agent which port it uses".
 Inside an agent:
 
 ```
-agent-msg list                              # the agents, as HOST/NAME, and what they do
+agent-msg list                              # the agents, as NODE/NAME, and what they do
 agent-msg send robo/shop "Which port?"      # prints the message's ID, or why it failed
 agent-msg send --re ID magus/blog "8080"    # the same, as an answer to a message
 agent-msg read ID                           # the text, the sender and what it answers
@@ -247,10 +500,10 @@ agent-msg read ID                           # the text, the sender and what it a
   moves with it. `journalctl --user -u agentctl` has who wrote to whom, not the text.
 - Agents from before this feature need one `agentctl restart NAME`.
 
-## For schedulers and other programs
+## REST API for your own programs
 
-agentctl has no scheduler. One can use the REST API of any host to reach the agents on
-all linked hosts and clusters. The website must be on. Make a token on that host:
+A program of yours can use the REST API of any host to reach the agents on all nodes.
+The website must be on. Make a token on that host:
 
 ```
 agentctl token add nightly       # prints it once; agentctl token rm nightly ends it
@@ -258,24 +511,37 @@ agentctl token add nightly       # prints it once; agentctl token rm nightly end
 
 | Call, under `https://HOST.local:7443` | |
 | --- | --- |
-| `GET /v1/all` | every host and cluster with its agents; other hosts can lag a little |
-| `GET /v1/hosts/HOST/agents/NAME` | one agent as it is now |
-| `PUT /v1/hosts/HOST/agents/NAME/state` | `{"state":"on"}` or `{"state":"off"}` |
-| `POST /v1/hosts/HOST/agents/NAME/restart` | |
-| `POST /v1/hosts/HOST/agents/NAME/job` | `{"text":"Update the dependencies"}`: turn it on, have it do this, turn it off |
-| `GET /v1/hosts/HOST/agents/NAME/job` | how that goes, and the agent's last message |
-| `POST /v1/hosts/HOST/agents/NAME/input` | `{"text":"Update the dependencies"}` types this to an agent that is on |
-| `GET /v1/hosts/HOST/events` | what its agents finished, asked or ran into |
+| `GET /v1/all` | every node with its agents; other hosts can lag a little |
+| `GET /v1/nodes/NODE/agents/NAME` | one agent as it is now |
+| `PUT /v1/nodes/NODE/agents/NAME/state` | `{"state":"on"}` or `{"state":"off"}` |
+| `POST /v1/nodes/NODE/agents/NAME/restart` | |
+| `POST /v1/nodes/NODE/agents/NAME/job` | `{"text":"Update the dependencies"}`: turn it on, have it do this, turn it off |
+| `GET /v1/nodes/NODE/agents/NAME/job` | how that goes, and the agent's last message |
+| `POST /v1/nodes/NODE/agents/NAME/input` | `{"text":"Update the dependencies"}` types this to an agent that is on |
+| `GET /v1/nodes/NODE/events` | what its agents finished, asked or ran into |
 
-HOST in a path is a host's or cluster's name. Send the token as `Authorization: Bearer
-TOKEN`. An error has another status than 200 and says why in `error`.
+NODE in a path is a host's or cluster's name. Paths with `/v1/hosts` also still work.
+Send the token as `Authorization: Bearer TOKEN`. An error has
+another status than 200 and says why in `error`.
 
 ```
 curl https://magus.local:7443/agentctl-root.crt -k -o root.crt   # compare with agentctl web
 curl --cacert root.crt -H "Authorization: Bearer $TOKEN" \
-  -d '{"text":"Update the dependencies, run the tests and push a branch"}' \
-  https://magus.local:7443/v1/hosts/magus/agents/blog/job
+  -d '{"text":"Update the dependencies, run the tests and commit"}' \
+  https://magus.local:7443/v1/nodes/magus/agents/blog/job
 ```
+
+**Example: work every night.** agentctl has no scheduler of its own, but cron does. On a
+host with agentctl the command line is enough, without a token. This line in `crontab -e`
+wakes an agent at 2:00, also one on another node, and turns it off when it is done:
+
+```
+0 2 * * *  $HOME/.local/bin/agentctl job k8s/blog "Update the dependencies, run the tests and commit" --new
+```
+
+From a machine without agentctl, save the `curl` call as a script and have cron run that. In
+the morning, `agentctl job k8s/blog` shows how it went. If notifications are on, your phone
+tells you if it needs an answer or fails, and when it is done if that took over a minute.
 
 A job is most often all you need; see "One-off jobs". It can also take `"fresh":true` and
 `"hours":2`. It is over once it has an `ended`, and then its `state` is `done` or `failed`.
@@ -291,8 +557,8 @@ password does not end it.
 
 ## Other hosts
 
-`agentctl hosts` lists the machines running agentctl on your local network. To
-link two of them:
+`agentctl nodes` also lists machines on your local network that run agentctl but are not
+linked. To link two of them:
 
 ```
 agentctl hosts link            # on one: prints a code, good for 15 minutes
@@ -300,7 +566,7 @@ agentctl hosts join CODE       # on the other
 ```
 
 Then `agentctl ls` and the website show the agents of both, and commands take
-`HOST/NAME`:
+`NODE/NAME`:
 
 ```
 agentctl off robo/blog
@@ -321,20 +587,6 @@ and states of their agents. **These messages are not encrypted or signed**, so
 others on the network can read or fake them; they are only used for display. If
 a firewall is on, allow UDP 7444 and TCP 7443 from the local network. To turn
 announcements off, set `AGENTCTL_DISCOVERY=off` for the daemon.
-
-## How it works
-
-- One daemon makes every change, one at a time per agent. The command line talks
-  to it over a Unix socket that only you can open.
-- Each agent is one container running its CLI in tmux. Docker restarts it after
-  a crash or reboot; five restarts in ten minutes mark it `failed`.
-- An agent's login, conversations and current session ID are in its own Docker
-  volume. `remove` keeps that volume and the clone.
-- Containers get no Linux capabilities, no Docker socket and no access to your
-  home folder. They do have internet access.
-- Limits default to half the host's memory and CPUs per agent.
-
-Anyone who can use the daemon's socket or Docker effectively controls the host.
 
 ## Tests
 

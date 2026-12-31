@@ -132,7 +132,7 @@ func (s *clusters) found(cc clusterConfig) error {
 		if !old.Found {
 			return nil // the owner's own settings stand
 		}
-		moved := old.UID == cc.UID && !same && x.cluster.host().Status == "offline"
+		moved := old.UID == cc.UID && !same && x.cluster.node().Status == "offline"
 		if old.UID == cc.UID && !moved && (old.Push != "" || cc.Push == "") {
 			return nil
 		}
@@ -142,7 +142,7 @@ func (s *clusters) found(cc clusterConfig) error {
 	}
 	base := clusterName(cc.Name)
 	cc.Name = base
-	for n := 2; cc.Name == s.d.host || slices.Contains(taken, cc.Name) || s.all[cc.Name] != nil; n++ {
+	for n := 2; cc.Name == s.d.node || slices.Contains(taken, cc.Name) || s.all[cc.Name] != nil; n++ {
 		cc.Name = fmt.Sprintf("%s-%d", base[:min(len(base), 27)], n)
 	}
 	log.Printf("found the Kubernetes cluster %s on this host", cc.Name)
@@ -309,9 +309,9 @@ func (s *clusters) k3d(ctx context.Context, written map[string]string) []place {
 // ---- Clusters of linked hosts
 
 // shared lists this host's clusters for the hosts it is linked with.
-func (s *clusters) shared(ctx context.Context) []api.HostAgents {
+func (s *clusters) shared(ctx context.Context) []api.NodeAgents {
 	list := s.list()
-	out := make([]api.HostAgents, len(list))
+	out := make([]api.NodeAgents, len(list))
 	done := make(chan struct{})
 	for i, x := range list {
 		go func() {
@@ -325,9 +325,9 @@ func (s *clusters) shared(ctx context.Context) []api.HostAgents {
 	return out
 }
 
-func (c *cluster) report(ctx context.Context) api.HostAgents {
+func (c *cluster) report(ctx context.Context) api.NodeAgents {
 	as, _ := c.agents(ctx)
-	x := api.HostAgents{Host: c.host(), Agents: append([]api.Agent{}, as...)} // asked after: it may just have stopped answering
+	x := api.NodeAgents{Node: c.node(), Agents: append([]api.Agent{}, as...)} // asked after: it may just have stopped answering
 	x.MemoryMB, _ = c.d.capacity()
 	c.mu.Lock()
 	x.CPUs, x.Updated = c.allCPU, c.seen
@@ -337,7 +337,7 @@ func (c *cluster) report(ctx context.Context) api.HostAgents {
 
 // remote is a cluster that a linked host manages.
 type remote struct {
-	api.HostAgents
+	api.NodeAgents
 	via  linkedHost
 	name string // what that host calls it
 }
@@ -345,13 +345,13 @@ type remote struct {
 // clusters lists those of linked hosts. One whose name is in use here already is
 // shown as HOST.NAME.
 func (l *links) clusters() []remote {
-	taken := map[string]bool{l.d.host: true}
+	taken := map[string]bool{l.d.node: true}
 	hosts := l.known()
 	for _, h := range hosts {
 		taken[h.Name] = true
 	}
 	for _, x := range l.d.clusters.list() {
-		taken[x.host] = true
+		taken[x.node] = true
 	}
 	var out []remote
 	l.mu.Lock()
@@ -365,7 +365,7 @@ func (l *links) clusters() []remote {
 			if !nameRE.MatchString(k.Name) {
 				continue
 			}
-			r := remote{HostAgents: k, via: h, name: k.Name}
+			r := remote{NodeAgents: k, via: h, name: k.Name}
 			r.ID, r.Target, r.Kind, r.Via, r.Self, r.Linked = h.ID+".k8s-"+k.Name, h.ID+"/"+k.Name, "k8s", h.Name, false, true
 			if taken[k.Name] {
 				r.Name = h.Name + "." + k.Name
@@ -380,9 +380,9 @@ func (l *links) clusters() []remote {
 	return out
 }
 
-func (l *links) findCluster(host string) (remote, bool) {
+func (l *links) findCluster(node string) (remote, bool) {
 	for _, r := range l.clusters() {
-		if host == r.Name || host == r.ID {
+		if node == r.Name || node == r.ID {
 			return r, true
 		}
 	}

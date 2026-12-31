@@ -214,7 +214,7 @@ func (d *Daemon) anyImage(ctx context.Context, r record) (string, error) {
 // label is an agent's name for people, who may have agents in several places.
 func (d *Daemon) label(name string) string {
 	if d.cluster != nil {
-		return d.host + "/" + name
+		return d.node + "/" + name
 	}
 	return name
 }

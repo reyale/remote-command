@@ -29,7 +29,7 @@ import (
 const usage = `agentctl manages Claude, Codex and Antigravity agents in containers.
 
   agentctl ls
-  agentctl top                    how busy hosts and agents are
+  agentctl top                    how busy nodes and agents are
   agentctl add NAME --type claude|codex|agy (--repo PATH_OR_URL | --dir FOLDER)
                     [--account | --api-key] [--memory 12g] [--cpus 6] [--image NAME]
                                   signs in and turns it on
@@ -46,12 +46,12 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl sessions NAME          list its conversations
   agentctl resume NAME ID         go back to one (these three: Claude only)
   agentctl set NAME [--memory 12g] [--cpus 6] [--image NAME]
-  agentctl migrate NAME HOST      move it to another host or a cluster, with its login,
+  agentctl migrate NAME NODE      move it to another node, with its login,
                                   conversations and files
   agentctl remove NAME            keeps its login, conversations and files
   agentctl remove NAME --purge    deletes them too, after asking
-  agentctl doctor                 look for problems on all linked hosts
-  agentctl image ls               images on all linked hosts, and who uses them
+  agentctl doctor                 look for problems on all nodes
+  agentctl image ls               images on all nodes, and who uses them
   agentctl image edit NAME [--file FILE]
                                   write a recipe that adds to the standard image;
                                   linked hosts get it too
@@ -69,7 +69,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl notify URL [--token]   send them to an ntfy topic, for all linked hosts;
                                   without a topic in the URL, a secret one is made up
   agentctl notify test | off
-  agentctl hosts                  machines running agentctl on this network
+  agentctl nodes                  where agents can run: hosts and Kubernetes clusters
   agentctl hosts link             print a code that lets another host join
   agentctl hosts join CODE        run on the other host
   agentctl cluster ls | rm NAME   Kubernetes clusters that this host manages; those
@@ -82,7 +82,8 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl hosts new-key          shut out all other hosts; link them again after
   agentctl daemon install | run
 
-An agent on a linked host is HOST/NAME, as in: agentctl off robo/blog
+A node is a host or a Kubernetes cluster. An agent on another one is NODE/NAME, as
+in: agentctl off robo/blog
 On another host, add, setup and attach go over ssh, and paths are on that host.
 `
 
@@ -112,6 +113,11 @@ func run(args []string) error {
 		return list(c)
 	case "daemon":
 		return daemonCmd(home, rest)
+	case "nodes":
+		if len(rest) > 0 {
+			return errors.New("usage: agentctl nodes; to add one, see: agentctl hosts link, and agentctl cluster add")
+		}
+		return nodes(c)
 	case "hosts":
 		return hosts(c, rest)
 	case "doctor":
@@ -144,8 +150,8 @@ func run(args []string) error {
 		return fmt.Errorf("usage: agentctl %s NAME", cmd)
 	}
 	name := rest[0]
-	if host, n, ok := strings.Cut(name, "/"); ok {
-		h, err := findHost(c, host)
+	if node, n, ok := strings.Cut(name, "/"); ok {
+		h, err := findNode(c, node)
 		if err != nil {
 			return err
 		}
@@ -154,12 +160,12 @@ func run(args []string) error {
 		} else if h.Kind == "k8s" && h.Via == "" {
 			// This host manages it.
 		} else if h.Kind == "k8s" && cmd == "fetch" {
-			return fmt.Errorf("%s is managed by %s; run this there", host, h.Via)
+			return fmt.Errorf("%s is managed by %s; run this there", node, h.Via)
 		} else if h.Kind == "k8s" && (cmd == "add" || cmd == "setup" || cmd == "attach") {
 			// That host may know it by a shorter name.
 			return overSSH(h.Via, append([]string{cmd, strings.TrimPrefix(name, h.Via+".")}, rest[1:]...))
 		} else if cmd == "add" || cmd == "setup" || cmd == "attach" {
-			return overSSH(host, append([]string{cmd, n}, rest[1:]...))
+			return overSSH(node, append([]string{cmd, n}, rest[1:]...))
 		}
 	}
 	return f(c, name, rest[1:])
@@ -173,9 +179,9 @@ func starting(f func(*api.Client, string, []string) error) func(*api.Client, str
 		}
 		var a api.Agent
 		if c.Do("GET", api.AgentPath(name, ""), nil, &a) == nil && a.Building {
-			host, _, ok := strings.Cut(name, "/")
+			node, _, ok := strings.Cut(name, "/")
 			if ok {
-				a.Image = host + "/" + a.Image
+				a.Image = node + "/" + a.Image
 			}
 			fmt.Printf("Its image is being built first; to follow that: agentctl image build %s\n", a.Image)
 		}
@@ -287,8 +293,8 @@ func sessions(c *api.Client, name string, args []string) error {
 }
 
 func doctor(c *api.Client) error {
-	var hs []api.Host
-	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+	var hs []api.Node
+	if err := c.Do("GET", "/v1/nodes", nil, &hs); err != nil {
 		return err
 	}
 	problems := 0
@@ -300,8 +306,8 @@ func doctor(c *api.Client) error {
 		var fs []api.Finding
 		if !h.Self && h.Status != "online" {
 			// It may just be asleep, so this is not counted as a problem.
-			fmt.Printf("  --  This host is %s, so it was not checked\n", h.Status)
-		} else if err := c.Do("GET", "/v1/hosts/"+url.PathEscape(h.ID)+"/doctor", nil, &fs); err != nil {
+			fmt.Printf("  --  This node is %s, so it was not checked\n", h.Status)
+		} else if err := c.Do("GET", "/v1/nodes/"+url.PathEscape(h.ID)+"/doctor", nil, &fs); err != nil {
 			fs = []api.Finding{{Text: "Could not check: " + err.Error()}}
 		}
 		for _, f := range fs {
@@ -326,17 +332,17 @@ func doctor(c *api.Client) error {
 	return fmt.Errorf("%d things need attention", problems)
 }
 
-func findHost(c *api.Client, host string) (api.Host, error) {
-	var hs []api.Host
-	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
-		return api.Host{}, err
+func findNode(c *api.Client, name string) (api.Node, error) {
+	var hs []api.Node
+	if err := c.Do("GET", "/v1/nodes", nil, &hs); err != nil {
+		return api.Node{}, err
 	}
 	for _, h := range hs {
-		if h.Name == host && (h.Self || h.Linked) {
+		if h.Name == name && (h.Self || h.Linked) {
 			return h, nil
 		}
 	}
-	return api.Host{}, fmt.Errorf("no linked host called %q; see agentctl hosts", host)
+	return api.Node{}, fmt.Errorf("no node called %q; see: agentctl nodes", name)
 }
 
 // overSSH runs a command that needs a terminal on another host. The owner's own
@@ -375,7 +381,7 @@ func change(method, sub string, body any, done string) func(*api.Client, string,
 }
 
 func list(c *api.Client) error {
-	var hs []api.HostAgents
+	var hs []api.NodeAgents
 	if err := c.Do("GET", "/v1/all", nil, &hs); err != nil {
 		return err
 	}
@@ -491,8 +497,8 @@ func add(c *api.Client, name string, args []string) error {
 		}
 	}
 	path := "/v1/agents"
-	if host, n, ok := strings.Cut(name, "/"); ok { // in a cluster
-		path, q.Name = "/v1/hosts/"+url.PathEscape(host)+"/agents", n
+	if node, n, ok := strings.Cut(name, "/"); ok { // in a cluster
+		path, q.Name = "/v1/nodes/"+url.PathEscape(node)+"/agents", n
 	}
 	if err := c.Do("POST", path, q, nil); err != nil {
 		return err
@@ -587,12 +593,12 @@ func signIn(c *api.Client, a api.Agent, how signInHow) error {
 	if *account {
 		auth = api.AuthAccount
 	}
-	host, _, cluster := strings.Cut(name, "/")
+	node, _, cluster := strings.Cut(name, "/")
 	if !cluster {
-		host = ""
+		node = ""
 	}
 	if cluster || a.Image != "base" && !strings.ContainsAny(a.Image, "/:") {
-		if err := buildImage(c, host, a.Image, false); err != nil {
+		if err := buildImage(c, node, a.Image, false); err != nil {
 			return err
 		}
 	}
@@ -696,12 +702,17 @@ func hosts(c *api.Client, args []string) error {
 	if len(args) > 0 {
 		return hostCmd(c, args)
 	}
-	var hs []api.Host
-	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
+	return nodes(c)
+}
+
+// nodes lists where agents can run, and hosts that could be linked.
+func nodes(c *api.Client) error {
+	var hs []api.Node
+	if err := c.Do("GET", "/v1/nodes", nil, &hs); err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "NAME\tADDRESS\tSTATUS\tLAST SEEN")
+	fmt.Fprintln(w, "NODE\tKIND\tADDRESS\tSTATUS\tLAST SEEN")
 	for _, h := range hs {
 		status, seen := h.Status, "now"
 		if h.Degraded {
@@ -715,7 +726,11 @@ func hosts(c *api.Client, args []string) error {
 		if h.Via != "" {
 			h.Address = "through " + h.Via
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.Name, h.Address, status, seen)
+		kind := "host"
+		if h.Kind == "k8s" {
+			kind = "kubernetes"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", h.Name, kind, h.Address, status, seen)
 	}
 	return w.Flush()
 }
@@ -741,7 +756,7 @@ func hostCmd(c *api.Client, args []string) error {
 		}
 		fmt.Println("This host is no longer linked. Its agents keep running.")
 	case len(args) == 2 && args[0] == "forget":
-		if err := c.Do("DELETE", "/v1/hosts/"+url.PathEscape(args[1]), nil, nil); err != nil {
+		if err := c.Do("DELETE", "/v1/nodes/"+url.PathEscape(args[1]), nil, nil); err != nil {
 			return err
 		}
 		fmt.Println(args[1], "is off the list. It still has the key; to shut it out, run: agentctl hosts new-key")
@@ -757,13 +772,13 @@ func hostCmd(c *api.Client, args []string) error {
 }
 
 func top(c *api.Client) error {
-	var hs []api.HostAgents
+	var hs []api.NodeAgents
 	if err := c.Do("GET", "/v1/all", nil, &hs); err != nil {
 		return err
 	}
 	gb := func(mb int64) string { return fmt.Sprintf("%.1f", float64(mb)/1024) }
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(w, "HOST\tCPU\tMEMORY\tDISK\tLOAD\tPROMISED TO AGENTS\tCONDITION")
+	fmt.Fprintln(w, "NODE\tCPU\tMEMORY\tDISK\tLOAD\tPROMISED TO AGENTS\tCONDITION")
 	for _, h := range hs {
 		m := h.Metrics
 		if m == nil {

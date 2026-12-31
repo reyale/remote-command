@@ -26,7 +26,7 @@ const testPassword = "correct horse"
 func site(t *testing.T) (*website, string, func() *http.Client) {
 	t.Helper()
 	d := newDaemon(t)
-	d.host = "magus"
+	d.node = "magus"
 	d.web.addr = "127.0.0.1:0"
 	if err := d.web.SetPassword(testPassword); err != nil {
 		t.Fatal(err)
@@ -78,14 +78,14 @@ func TestWebNeedsSignIn(t *testing.T) {
 	_, url, client := site(t)
 	c := client()
 	for _, x := range [][2]string{
-		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/hosts"}, {"GET", "/v1/all"}, {"GET", "/v1/notify"}, {"PUT", "/v1/notify/skip"},
-		{"POST", "/v1/notify/on"}, {"POST", "/v1/notify/test"}, {"GET", "/v1/hosts/magus/events"},
-		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/session"}, {"PUT", "/v1/hosts/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
-		{"POST", "/v1/agents/a/input"}, {"POST", "/v1/hosts/magus/agents/a/input"},
+		{"GET", "/v1/agents"}, {"GET", "/v1/host"}, {"GET", "/v1/nodes"}, {"GET", "/v1/all"}, {"GET", "/v1/notify"}, {"PUT", "/v1/notify/skip"},
+		{"POST", "/v1/notify/on"}, {"POST", "/v1/notify/test"}, {"GET", "/v1/nodes/magus/events"},
+		{"GET", "/v1/agents/a/sessions"}, {"PUT", "/v1/agents/a/session"}, {"PUT", "/v1/nodes/magus/agents/a/session"}, {"PUT", "/v1/nodes/magus/agents/a/state"}, {"PUT", "/v1/agents/a/state"}, {"POST", "/v1/agents/a/restart"},
+		{"POST", "/v1/agents/a/input"}, {"POST", "/v1/nodes/magus/agents/a/input"},
 		{"PUT", "/v1/agents/a/limits"}, {"GET", "/v1/agents/a/logs"},
-		{"GET", "/v1/hosts/magus/repos"}, {"POST", "/v1/hosts/magus/agents/a/create"}, {"GET", "/v1/hosts/magus/agents/a/signin"},
-		{"POST", "/v1/hosts/magus/agents/a/signin"}, {"DELETE", "/v1/hosts/magus/agents/a/signin"}, {"POST", "/v1/hosts/magus/agents/a/signin/code"},
-		{"GET", "/v1/hosts/magus/agents/a/purge"}, {"POST", "/v1/hosts/magus/agents/a/purge"},
+		{"GET", "/v1/nodes/magus/repos"}, {"POST", "/v1/nodes/magus/agents/a/create"}, {"GET", "/v1/nodes/magus/agents/a/signin"},
+		{"POST", "/v1/nodes/magus/agents/a/signin"}, {"DELETE", "/v1/nodes/magus/agents/a/signin"}, {"POST", "/v1/nodes/magus/agents/a/signin/code"},
+		{"GET", "/v1/nodes/magus/agents/a/purge"}, {"POST", "/v1/nodes/magus/agents/a/purge"},
 	} {
 		if code, _ := send(t, c, x[0], url+x[1], `{}`); code != 401 {
 			t.Errorf("%s %s without signing in: %d", x[0], x[1], code)
@@ -113,8 +113,8 @@ func TestWebHidesOwnerOnlyCalls(t *testing.T) {
 	for _, x := range [][2]string{
 		{"POST", "/v1/agents"}, {"DELETE", "/v1/agents/a"}, {"GET", "/v1/agents/a/setup?auth=apikey"},
 		{"PUT", "/v1/agents/a/auth"}, {"GET", "/v1/agents/a/attach"}, {"PUT", "/v1/web/password"}, {"DELETE", "/v1/web"},
-		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/hosts/magus"},
-		{"DELETE", "/v1/hosts/magus/agents/a"}, {"POST", "/v1/peer/check"},
+		{"POST", "/v1/link"}, {"POST", "/v1/join"}, {"POST", "/v1/leave"}, {"POST", "/v1/new-key"}, {"DELETE", "/v1/nodes/magus"},
+		{"DELETE", "/v1/nodes/magus/agents/a"}, {"POST", "/v1/peer/check"},
 		{"GET", "/v1/agents/a/purge"}, {"POST", "/v1/agents/a/purge"}, {"GET", "/v1/doctor"},
 		{"PUT", "/v1/notify"},
 	} {
@@ -129,7 +129,7 @@ func TestWebNotifications(t *testing.T) {
 	c := client()
 	signIn(t, c, url, testPassword)
 	w.d.notify.send(w.d, "blog", "done")
-	host := url + "/v1/hosts/" + w.d.links.id()
+	host := url + "/v1/nodes/" + w.d.links.id()
 	if code, body := send(t, c, "GET", host+"/events", ""); code != 200 || !strings.Contains(body, `"agent":"blog"`) {
 		t.Errorf("%d %s", code, body)
 	}
@@ -280,7 +280,7 @@ func TestTokens(t *testing.T) {
 	if b, _ := os.ReadFile(w.d.tokens.path); strings.Contains(string(b), tok.Token) {
 		t.Error("the token itself is kept")
 	}
-	agent := "/v1/hosts/magus/agents/a"
+	agent := "/v1/nodes/magus/agents/a"
 	auth := []string{"Authorization", "Bearer " + tok.Token}
 	for _, x := range []struct {
 		method, path, body string
@@ -288,13 +288,16 @@ func TestTokens(t *testing.T) {
 		says               string
 	}{
 		{"GET", "/v1/all", "", 200, `"name":"magus"`},
-		{"GET", "/v1/hosts/magus/events", "", 200, "[]"},
+		{"GET", "/v1/nodes/magus/events", "", 200, "[]"},
 		{"GET", agent, "", 400, "no agent"}, // these get as far as looking for it
 		{"PUT", agent + "/state", `{"state":"on"}`, 400, "no agent"},
 		{"POST", agent + "/restart", "", 400, "no agent"},
 		{"POST", agent + "/input", `{"text":"hi"}`, 400, "no agent"},
 		{"POST", agent + "/job", `{"text":"hi"}`, 400, "no agent"}, {"GET", agent + "/job", "", 400, "no agent"},
 		{"POST", agent + "/input", `{"key":"enter"}`, 400, "not press keys"},
+		{"GET", "/v1/hosts/magus/events", "", 200, "[]"}, // the paths' old name, with the same limits
+		{"PUT", "/v1/hosts/magus/agents/a/state", `{"state":"on"}`, 400, "no agent"},
+		{"GET", "/v1/hosts/magus/agents/a/logs", "", 403, ""}, {"GET", "/v1/hosts", "", 403, ""}, {"GET", "/v1/hostsmagus/events", "", 403, ""},
 		{"GET", agent + "/logs", "", 403, ""}, {"POST", agent + "/purge", "{}", 403, ""}, {"DELETE", agent, "", 403, ""},
 		{"POST", agent + "/move", "{}", 403, ""}, {"POST", agent + "/create", "{}", 403, ""}, {"PUT", agent + "/limits", "{}", 403, ""},
 		{"PUT", "/v1/notify/skip", "{}", 403, ""}, {"GET", "/v1/notify", "", 403, ""}, {"GET", "/v1/tokens", "", 403, ""}, {"POST", "/v1/tokens", "{}", 403, ""},
@@ -357,11 +360,11 @@ func TestWork(t *testing.T) {
 		t.Errorf("after copying: %+v", x)
 	}
 	c := client()
-	if code, _ := send(t, c, "GET", url+"/v1/hosts/magus/work", ""); code != 401 {
+	if code, _ := send(t, c, "GET", url+"/v1/nodes/magus/work", ""); code != 401 {
 		t.Errorf("without signing in: %d", code)
 	}
 	signIn(t, c, url, testPassword)
-	if code, body := send(t, c, "GET", url+"/v1/hosts/magus/work", ""); code != 200 || !strings.Contains(body, `"to":"robo"`) {
+	if code, body := send(t, c, "GET", url+"/v1/nodes/magus/work", ""); code != 200 || !strings.Contains(body, `"to":"robo"`) {
 		t.Errorf("%d %s", code, body)
 	}
 }

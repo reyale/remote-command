@@ -23,7 +23,7 @@ import (
 
 // clusters are the Kubernetes clusters that this host manages. Each is a Daemon
 // of its own, with its own agents, that shares this host's recipes and settings.
-// To users it looks like another host.
+// To users it is one more node, on the same level as the hosts.
 type clusters struct {
 	d *Daemon
 
@@ -89,7 +89,7 @@ func (d *Daemon) newCluster(cc clusterConfig) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the jobs of cluster %s: %w", cc.Name, err)
 	}
-	x := &Daemon{cfg: cfg, jobs: js, store: st, host: cc.Name, locks: map[string]*sync.Mutex{}, signIns: map[string]*signInJob{},
+	x := &Daemon{cfg: cfg, jobs: js, store: st, node: cc.Name, locks: map[string]*sync.Mutex{}, signIns: map[string]*signInJob{},
 		sampler: newSampler(cfg.Home), recipes: d.recipes, notify: d.notify, web: d.web, found: d.found, links: d.links}
 	x.builds = &builder{d: x, one: d.builds.one, last: map[string]*build{}}
 	x.cluster = &cluster{d: x, cfg: cc, kubectl: findProgram("kubectl"), pushed: map[string]bool{}}
@@ -128,13 +128,13 @@ func (s *clusters) list() []*Daemon {
 	for _, x := range s.all {
 		out = append(out, x)
 	}
-	slices.SortFunc(out, func(a, b *Daemon) int { return strings.Compare(a.host, b.host) })
+	slices.SortFunc(out, func(a, b *Daemon) int { return strings.Compare(a.node, b.node) })
 	return out
 }
 
-func (s *clusters) find(host string) *Daemon {
+func (s *clusters) find(node string) *Daemon {
 	for _, x := range s.list() {
-		if host == x.host || host == "k8s-"+x.host {
+		if node == x.node || node == "k8s-"+x.node {
 			return x
 		}
 	}
@@ -173,7 +173,7 @@ func (s *clusters) begin(x *Daemon) { // the caller holds mu
 	all.Go(func() { x.runJobs(ctx) })
 	all.Go(func() { x.runMessages(ctx) })
 	all.Go(func() { x.cluster.run(ctx) })
-	s.stop[x.host] = func() { cancel(); all.Wait() }
+	s.stop[x.node] = func() { cancel(); all.Wait() }
 }
 
 var kubeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -244,9 +244,9 @@ func (s *clusters) add(ctx context.Context, q api.ClusterRequest) (api.Cluster, 
 	if _, err := os.Stat(cc.Kubeconfig); err != nil {
 		return out, badf("cannot read the kubeconfig: %v", err)
 	}
-	for _, h := range s.d.found.Hosts(time.Now()) {
+	for _, h := range s.d.found.Nodes(time.Now()) {
 		if h.Name == cc.Name && h.Kind == "" && (h.Self || h.Linked) {
-			return out, badf("there is already a host called %q", cc.Name)
+			return out, badf("there is already a node called %q", cc.Name)
 		}
 	}
 	x, err := s.d.newCluster(cc)
@@ -364,7 +364,7 @@ func (c *cluster) prepare(ctx context.Context) error {
 }
 
 func (c *cluster) about() api.Cluster {
-	return api.Cluster{Name: c.cfg.Name, Status: c.host().Status, Context: c.cfg.Context, Namespace: c.cfg.Namespace, Registry: c.cfg.Push, PullRegistry: c.cfg.Pull, Found: c.cfg.Found}
+	return api.Cluster{Name: c.cfg.Name, Status: c.node().Status, Context: c.cfg.Context, Namespace: c.cfg.Namespace, Registry: c.cfg.Push, PullRegistry: c.cfg.Pull, Found: c.cfg.Found}
 }
 
 // drop takes a cluster off the list. It does not touch the cluster. A discovered
@@ -411,7 +411,7 @@ func (s *clusters) forget(name string) error { // the caller holds mu
 
 // agents lists a cluster's agents, as last known if it does not answer.
 func (c *cluster) agents(ctx context.Context) ([]api.Agent, error) {
-	if c.host().Status != "offline" {
+	if c.node().Status != "offline" {
 		as, err := c.d.List(ctx)
 		if err == nil {
 			c.mu.Lock()
@@ -441,15 +441,15 @@ func (d *Daemon) capacity() (mb int64, cpus int) {
 	return d.cluster.nodeMB, d.cluster.nodeCPU
 }
 
-// route passes calls for /v1/hosts/CLUSTER/... to that cluster, or to the linked
+// route passes calls for /v1/nodes/CLUSTER/... to that cluster, or to the linked
 // host that manages it. Calls from linked hosts are not passed on again.
 func (s *clusters) route(next http.Handler, peer bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The path stays escaped, so that a name cannot pass for more path.
-		if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/v1/hosts/"); ok {
-			host, sub, _ := strings.Cut(rest, "/")
-			host, _ = url.PathUnescape(host)
-			if x := s.find(host); x != nil && sub != "" {
+		if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/v1/nodes/"); ok {
+			node, sub, _ := strings.Cut(rest, "/")
+			node, _ = url.PathUnescape(node)
+			if x := s.find(node); x != nil && sub != "" {
 				path, err := url.PathUnescape("/v1/" + sub)
 				if err != nil {
 					reply(w, nil, badf("bad path"))
@@ -460,8 +460,8 @@ func (s *clusters) route(next http.Handler, peer bool) http.Handler {
 				x.cluster.api.ServeHTTP(w, r)
 				return
 			}
-			if k, ok := s.d.links.findCluster(host); ok && sub != "" && !peer {
-				path := "/v1/hosts/" + url.PathEscape(k.name) + "/" + sub
+			if k, ok := s.d.links.findCluster(node); ok && sub != "" && !peer {
+				path := "/v1/nodes/" + url.PathEscape(k.name) + "/" + sub
 				if r.URL.RawQuery != "" {
 					path += "?" + r.URL.RawQuery
 				}

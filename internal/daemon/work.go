@@ -25,12 +25,12 @@ func (d *Daemon) Work() []api.Work {
 func (d *Daemon) work() []api.Work {
 	target := d.links.id()
 	if d.cluster != nil {
-		target += "/" + d.host
+		target += "/" + d.node
 	}
 	var out []api.Work
 	add := func(w api.Work) {
 		if w.Ended.IsZero() || time.Since(w.Ended) < workShown {
-			w.Target, w.Host = target, d.host
+			w.Target, w.Node = target, d.node
 			out = append(out, w)
 		}
 	}

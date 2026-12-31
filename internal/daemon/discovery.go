@@ -213,21 +213,22 @@ func (s *discovery) nearby() []linkedHost {
 	return out
 }
 
-// Hosts lists this host first, then linked ones, then others on the network.
-func (s *discovery) Hosts(now time.Time) []api.Host {
+// Nodes lists this host first, then the clusters that it manages, then linked hosts
+// and their clusters, then other hosts on the network.
+func (s *discovery) Nodes(now time.Time) []api.Node {
 	linked := s.d.links.hosts()
-	names := map[string]bool{s.d.host: true}
+	names := map[string]bool{s.d.node: true}
 	ids := map[string]bool{}
 	for _, h := range linked {
 		names[h.Name], ids[h.ID] = true, true
 	}
-	var theirs []api.Host
+	var theirs []api.Node
 	for _, k := range s.d.links.clusters() {
-		theirs = append(theirs, k.Host)
+		theirs = append(theirs, k.Node)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []api.Host
+	var out []api.Node
 	for _, h := range s.hosts {
 		if ids[hex.EncodeToString(h.ID[:])] {
 			continue
@@ -239,7 +240,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 				continue // most likely an earlier installation of the same host
 			}
 		}
-		out = append(out, api.Host{ID: hex.EncodeToString(h.ID[:]), Name: h.Name, Address: h.ip.String(),
+		out = append(out, api.Node{ID: hex.EncodeToString(h.ID[:]), Name: h.Name, Address: h.ip.String(),
 			Port: int(h.Port), Status: st, Degraded: h.Status != statusOK, LastSeen: h.last})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -248,7 +249,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 		}
 		return out[i].ID < out[j].ID
 	})
-	self := api.Host{ID: hex.EncodeToString(s.id[:]), Target: hex.EncodeToString(s.id[:]), Name: s.d.host, Self: true, Status: "this host",
+	self := api.Node{ID: hex.EncodeToString(s.id[:]), Target: hex.EncodeToString(s.id[:]), Name: s.d.node, Self: true, Status: "this host",
 		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now, Metrics: s.d.sampler.metrics()}
 	for _, ip := range hostIPs() {
 		if ip.To4() != nil && !ip.IsLoopback() {
@@ -256,11 +257,11 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 			break
 		}
 	}
-	hosts := []api.Host{self}
+	nodes := []api.Node{self}
 	for _, k := range s.d.clusters.list() {
-		hosts = append(hosts, k.cluster.host())
+		nodes = append(nodes, k.cluster.node())
 	}
-	return slices.Concat(hosts, linked, theirs, out)
+	return slices.Concat(nodes, linked, theirs, out)
 }
 
 // lowDisk reports whether the disk with agentctl's files is nearly full.
@@ -288,7 +289,7 @@ func (s *discovery) run(ctx context.Context) {
 			st = statusPoorly
 		}
 		seq++
-		cast(beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.host, Gauges: toGauges(s.d.sampler.metrics())}.encode())
+		cast(beat{Type: typ, ID: s.id, Port: uint16(s.d.web.httpsPort()), Status: st, Seq: seq, Name: s.d.node, Gauges: toGauges(s.d.sampler.metrics())}.encode())
 	}
 	last := ""
 	refresh := func() {

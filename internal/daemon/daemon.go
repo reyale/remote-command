@@ -76,7 +76,7 @@ func DefaultConfig(home string) (Config, error) {
 type Daemon struct {
 	cfg      Config
 	store    *store
-	host     string
+	node     string // its name: this host's, or the cluster's if box is one
 	hostMB   int64
 	hostCPUs int
 	web      *website
@@ -118,7 +118,7 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	host, _ := os.Hostname()
 	d := &Daemon{
-		cfg: cfg, store: st, host: host,
+		cfg: cfg, store: st, node: host,
 		hostMB:   int64(uint64(si.Totalram) * uint64(si.Unit) / (1 << 20)),
 		hostCPUs: runtime.NumCPU(),
 		locks:    map[string]*sync.Mutex{},
@@ -203,7 +203,7 @@ func state(r record, c container, exists bool) string {
 func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	c, ok := cs[r.Name]
 	a := api.Agent{
-		Host: d.host, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: d.imageName(r.Image),
+		Node: d.node, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: d.imageName(r.Image),
 		MemoryMB: r.MemoryMB, CPUs: r.CPUs, On: r.On, State: state(r, c, ok),
 		RemoteControl: r.Auth == api.AuthAccount,
 	}
@@ -263,7 +263,7 @@ func (d *Daemon) checkLimits(memMB int64, cpus float64) error {
 	mb, n := d.capacity()
 	of := "this host's"
 	if d.cluster != nil {
-		of = "the largest node's"
+		of = "the cluster's largest machine's"
 		if mb == 0 { // the cluster does not say; it checks for itself
 			mb, n = 1<<30, 1<<10
 		}
