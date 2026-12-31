@@ -55,17 +55,17 @@ func (d *Daemon) Input(ctx context.Context, name string, q api.InputRequest) (ap
 	// Someone may have scrolled up in the terminal, where keys mean other things.
 	script := `tmux if-shell -F -t main '#{pane_in_mode}' 'send-keys -t main -X cancel'; `
 	if key != "" {
-		_, err = docker(ctx, "exec", d.cname(name), "sh", "-c", script+`exec tmux send-keys -t main "$1"`, "sh", key)
+		_, err = d.box.exec(ctx, name, "", "sh", "-c", script+`exec tmux send-keys -t main "$1"`, "sh", key)
 		out.Entered = key == "Enter"
 		return out, err
 	}
 	script += `tmux load-buffer -b input - && tmux paste-buffer -p -d -b input -t main`
-	if _, err := dockerIn(ctx, text, "exec", "-i", d.cname(name), "sh", "-c", script+` && sleep 0.3`); err != nil {
+	if _, err := d.box.exec(ctx, name, text, "sh", "-c", script+` && sleep 0.3`); err != nil {
 		return out, err
 	}
-	switch d.activity(r) { // looked at last, in case a prompt just came up
+	switch d.box.activity(ctx, r) { // looked at last, in case a prompt just came up
 	case "ready", "working", "done", "error":
-		_, err = docker(ctx, "exec", d.cname(name), "tmux", "send-keys", "-t", "main", "Enter")
+		_, err = d.box.exec(ctx, name, "", "tmux", "send-keys", "-t", "main", "Enter")
 		out.Entered = err == nil
 	}
 	return out, err

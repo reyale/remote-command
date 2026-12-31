@@ -48,16 +48,18 @@ const looks = {
   "needs setup": "warn",
   "stopped outside agentctl": "warn",
   "started outside agentctl": "warn",
+  starting: "warn",
   "building image": "warn",
   "image build failed": "bad",
 };
-const isUp = (a) => ["running", "restarting", "started outside agentctl", "building image"].includes(a.state);
+const isUp = (a) => ["running", "restarting", "started outside agentctl", "building image", "starting"].includes(a.state);
 
 function note(a) {
   if (problems.has(a.key)) return problems.get(a.key);
   if (a.state === "failed") return "It kept crashing, so it was stopped. Open Screen to see why, then turn it on again.";
   if (a.state === "image build failed") return `Its image did not build. See Images under ${a.hostName}, then turn it on again.`;
   if (a.state === "building image") return "It starts when its image is built. This can take some minutes.";
+  if (a.note && a.live) return a.note;
   if (a.building && a.live) return "A newer image is being built for it.";
   if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
   return "";
@@ -70,7 +72,7 @@ function place(list, el, i) {
 
 function render(hosts) {
   const all = hosts.flatMap((h) =>
-    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
+    h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, hostKind: h.kind, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
   );
   const keys = new Set(all.map((a) => a.key));
   const ids = new Set(hosts.map((h) => h.id));
@@ -91,7 +93,7 @@ function render(hosts) {
     place($("groups"), g, i);
     const live = h.self || h.status === "online";
     foldable(g, `host ${h.id}`, h.name);
-    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.status);
+    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster · ${h.status}` : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
     const m = live && h.metrics;
@@ -100,7 +102,7 @@ function render(hosts) {
     if (m) {
       const bad = (m.conditions || []).map((c) => pressure[c] || c);
       load.classList.toggle("warn", bad.length > 0);
-      const text = `CPU ${Math.round(m.cpu_percent)}% · Memory ${gb(m.memory_used_mb)} of ${gb(m.memory_mb)} GB · Disk ${Math.round(m.disk_percent)}%${bad.length ? ` · ${bad.join(", ")}` : ""}`;
+      const text = `CPU ${Math.round(m.cpu_percent)}% · Memory ${gb(m.memory_used_mb)} of ${gb(m.memory_mb)} GB${h.kind === "k8s" ? "" : ` · Disk ${Math.round(m.disk_percent)}%`}${bad.length ? ` · ${bad.join(", ")}` : ""}`;
       if (load.textContent !== text) load.textContent = text;
     }
     const waits = h.agents.filter((a) => live && a.activity === "waiting for you").length;
@@ -204,7 +206,7 @@ function renderHosts(hosts) {
   );
 }
 
-const pressure = { DiskPressure: "low on disk", MemoryPressure: "short of memory", CPUPressure: "CPUs overloaded" };
+const pressure = { DiskPressure: "low on disk", MemoryPressure: "short of memory", CPUPressure: "CPUs overloaded", PIDPressure: "too many processes", NetworkUnavailable: "a node has no network", NodeNotReady: "a node is not ready" };
 const gb = (mb) => Math.round((mb / 1024) * 10) / 10;
 
 async function refresh() {
@@ -402,7 +404,9 @@ function openLimits(a) {
   $("limits-title").textContent = `Settings for ${title(a)}`;
   $("memory").value = gb(a.memory_mb);
   $("cpus").value = a.cpus;
-  $("limits-hint").textContent = `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. These apply at once, without a restart.`;
+  $("limits-hint").textContent = a.hostKind === "k8s"
+    ? `${a.hostName} can give one agent up to ${gb(a.hostMemory)} GB. These apply at once if the cluster allows it.`
+    : `${a.hostName} has ${gb(a.hostMemory)} GB and ${a.hostCPUs} CPUs. These apply at once, without a restart.`;
   $("limits-error").textContent = "";
   fillImages($("image"), a.hostID, a.image || "base", () => limitsFor === a);
   $("limits").showModal();
@@ -448,9 +452,26 @@ async function openAdd(host, agent) {
     $("add-url").hidden = !other;
     $("add-url").required = other;
     const from = $("add-repo").value;
+    if (from && host && host.kind === "k8s") {
+      $("add-from").textContent = "Looking up its address…";
+      call("GET", hostPath(host.id, `origin?repo=${encodeURIComponent(from)}`)).then(
+        (o) => {
+          if (mine !== adding || $("add-repo").value !== from) return;
+          const n = o.unpushed;
+          $("add-from").textContent = `The agent gets its own clone of ${o.address}.${n ? ` ${n} of your commits ${n === 1 ? "is" : "are"} not pushed there yet, so it will not have ${n === 1 ? "it" : "them"}.` : ""}`;
+        },
+        (e) => {
+          if (mine === adding && $("add-repo").value === from) $("add-from").textContent = e.message;
+        },
+      );
+      return finish();
+    }
     $("add-from").textContent = from
       ? `The agent gets its own clone of ${home(from)}, with what is committed there. That folder is not changed.`
       : "The agent gets its own clone.";
+    finish();
+  };
+  const finish = () => {
     const key = $("add-auth").value === "apikey";
     $("add-key").hidden = !key;
     $("add-key").required = key;
@@ -490,7 +511,7 @@ async function openAdd(host, agent) {
     // Repositories with the same name are told apart by their folder.
     const label = (r, i) => (names.filter((n) => n === names[i]).length > 1 ? `${names[i]} (${home(r.slice(0, r.lastIndexOf("/")))})` : names[i]);
     $("add-repo").replaceChildren(
-      group(`Repositories found on ${host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
+      group(`Repositories found on ${host.kind === "k8s" ? $("host").textContent : host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
       group("Somewhere else", [new Option("Git address…", "")]),
     );
     $("add-repo").selectedIndex = 0;

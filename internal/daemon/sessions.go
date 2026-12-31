@@ -20,20 +20,24 @@ import (
 // need a new image, which would also bring new versions of the vendor CLIs.
 var scripts, scriptsKey = packScripts()
 
+type scriptFile struct {
+	name, dir string
+	mode      int64
+}
+
+var scriptFiles = []scriptFile{
+	{"agent-start", "usr/local/bin/", 0o755},
+	{"agent-run", "usr/local/bin/", 0o755},
+	{"agent-session-hook", "usr/local/bin/", 0o755},
+	{"agent-activity-hook", "usr/local/bin/", 0o755},
+	{"claude-settings.json", "opt/agentctl/", 0o644},
+	{"tmux.conf", "opt/agentctl/", 0o644},
+}
+
 func packScripts() ([]byte, string) {
 	var b bytes.Buffer
 	w := tar.NewWriter(&b)
-	for _, f := range []struct {
-		name, dir string
-		mode      int64
-	}{
-		{"agent-start", "usr/local/bin/", 0o755},
-		{"agent-run", "usr/local/bin/", 0o755},
-		{"agent-session-hook", "usr/local/bin/", 0o755},
-		{"agent-activity-hook", "usr/local/bin/", 0o755},
-		{"claude-settings.json", "opt/agentctl/", 0o644},
-		{"tmux.conf", "opt/agentctl/", 0o644},
-	} {
+	for _, f := range scriptFiles {
 		body, err := base.Files.ReadFile(f.name)
 		if err == nil {
 			err = w.WriteHeader(&tar.Header{Name: f.dir + f.name, Mode: f.mode, Size: int64(len(body))}) // owned by root
@@ -58,21 +62,13 @@ func newSessionID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// inVolume runs a short command on the agent's home volume, whether or not the
-// agent is on. It has no network.
+// inVolume runs a short command on the agent's home, whether or not it is on.
 func (d *Daemon) inVolume(ctx context.Context, r record, write bool, stdin string, args ...string) (string, error) {
-	mount := "type=volume,source=" + d.volume(r.Name) + ",target=/home/agent"
-	if !write {
-		mount += ",readonly"
+	id, err := d.anyImage(ctx, r)
+	if err != nil {
+		return "", err
 	}
-	image := r.Image
-	if _, err := d.imageID(ctx, image); err != nil {
-		image = DefaultImage // its own may not be built yet
-	}
-	argv := append([]string{"run", "--rm", "-i", "--network", "none", "--read-only", "--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "100",
-		"--mount", mount, "--entrypoint", args[0], image}, args[1:]...)
-	return dockerIn(ctx, stdin, argv...)
+	return d.box.inHome(ctx, r, id, write, stdin, args...)
 }
 
 const listSessions = `

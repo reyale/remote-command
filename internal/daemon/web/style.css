@@ -95,7 +95,7 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #images-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 55dvh; overflow: auto; font-size: .8125rem; }
 select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; min-height: 44px; padding: 0 12px; width: 100%; }
 #add-url, #add-key { margin-top: 8px; }
-#add .hint, #code-wait { margin-top: 8px; }
+#add .hint, #code-wait { margin-top: 8px; overflow-wrap: anywhere; }
 #add .error { margin-top: 12px; }
 #add .error:empty { display: none; }
 #code-steps p { margin-top: 12px; }

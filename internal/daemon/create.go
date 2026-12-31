@@ -56,6 +56,9 @@ func (d *Daemon) Repos() []string {
 	sort.SliceStable(all, func(i, j int) bool { return all[i].used.After(all[j].used) })
 	out := []string{}
 	for _, f := range all {
+		if d.cluster != nil && read(f.path, ".git/config") != "" && !strings.Contains(read(f.path, ".git/config"), `[remote "origin"]`) {
+			continue // a cluster clones from there
+		}
 		out = append(out, f.path)
 	}
 	return out
@@ -156,13 +159,12 @@ func (d *Daemon) SignIn(ctx context.Context, name string, q api.SignInRequest) e
 	d.mu.Unlock()
 	go func() {
 		defer cancel()
-		run := []string{"run", "--rm", "-i", "--name", d.setupName(name)}
 		cmd := []string{"agent-setup"}
 		if q.Auth == api.AuthAccount {
 			cmd = []string{"bash", "-c", signInScript}
 		}
 		if recipe != "" {
-			b := d.builds.start(recipe)
+			b := d.builds.start(recipe, false)
 			select {
 			case <-b.done: // if it failed, an older image may still do
 			case <-jctx.Done():
@@ -171,13 +173,16 @@ func (d *Daemon) SignIn(ctx context.Context, name string, q api.SignInRequest) e
 		jctx, stop := context.WithTimeout(jctx, signInLimit)
 		defer stop()
 		var out string
-		box, err := d.setupBox(jctx, name, q.Auth)
+		r, err := d.setupCheck(jctx, name, q.Auth)
+		id := ""
 		if err == nil {
-			out, err = runIn(jctx, key+"\n", "docker", append(append(run, box...), cmd...)...)
+			id, err = d.imageID(jctx, r.Image)
+		}
+		if err == nil {
+			out, err = d.box.setup(jctx, r, q.Auth, id, key+"\n", cmd...)
 		}
 		if jctx.Err() != nil {
-			// Stopping the docker command does not stop the container.
-			docker(context.WithoutCancel(ctx), "stop", "-t", "1", d.setupName(name))
+			d.box.setupStop(name) // ending the command does not end the container
 			err = errors.New("it was cancelled or took too long")
 		} else if err != nil {
 			if s := saidLast(out); s != "" {
@@ -234,7 +239,7 @@ func (d *Daemon) SignInStatus(ctx context.Context, name string) (api.SignInStatu
 		out.Message = "Building its image first. This can take some minutes."
 	} else if j.state == "working" && j.auth == api.AuthAccount {
 		// It fails while the container is starting or ending, which is fine.
-		if s, err := docker(ctx, "exec", d.setupName(name), "tmux", "capture-pane", "-p", "-t", "main"); err == nil {
+		if s, err := d.box.setupExec(ctx, name, "", "tmux", "capture-pane", "-p", "-t", "main"); err == nil {
 			out.URL, out.Message = signInURL.FindString(s), saidLast(s)
 		}
 	}
@@ -251,7 +256,7 @@ func (d *Daemon) SignInCode(ctx context.Context, name, code string) error {
 	if code = strings.TrimSpace(code); len(code) > 4000 || !signInCode.MatchString(code) {
 		return badf("that does not look like the code from the sign-in page")
 	}
-	_, err := dockerIn(ctx, code, "exec", "-i", d.setupName(name), "sh", "-c",
+	_, err := d.box.setupExec(ctx, name, code, "sh", "-c",
 		"tmux load-buffer -b code - && tmux paste-buffer -p -d -b code -t main && sleep 0.3 && exec tmux send-keys -t main Enter")
 	return err
 }

@@ -20,7 +20,7 @@ import (
 var (
 	statusTypes  = []string{"claude", "codex", "agy"}
 	statusStates = []string{"off", "running", "restarting", "failed", "needs setup", "stopped outside agentctl", "started outside agentctl",
-		"building image", "image build failed"}
+		"building image", "image build failed", "starting"}
 
 	statusActivities = []string{api.ActivityReady, api.ActivityWorking, api.ActivityWaiting, api.ActivityDone, api.ActivityError}
 )

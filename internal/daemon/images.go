@@ -67,7 +67,7 @@ func (b *build) running() bool {
 
 type builder struct {
 	d   *Daemon
-	one sync.Mutex // builds are heavy, so one at a time
+	one *sync.Mutex // builds are heavy, so one at a time, also across clusters
 
 	mu   sync.Mutex
 	last map[string]*build
@@ -119,8 +119,7 @@ func (m *builder) get(name string) *build {
 
 // progress says whether an image is being built, or its last build failed.
 func (m *builder) progress(image string) (building, failed bool) {
-	n, _ := strings.CutPrefix(strings.TrimSuffix(image, ":latest"), m.d.cfg.Images)
-	b := m.get(n)
+	b := m.get(m.d.imageName(image))
 	if b == nil {
 		return false, false
 	}
@@ -131,7 +130,9 @@ func (m *builder) progress(image string) (building, failed bool) {
 }
 
 // start builds a recipe's image, or joins the build that is already running.
-func (m *builder) start(name string) *build {
+//
+// For a cluster, "base" is also a name here, and images are sent to its registry.
+func (m *builder) start(name string, force bool) *build {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if b := m.last[name]; b != nil && b.running() {
@@ -141,7 +142,7 @@ func (m *builder) start(name string) *build {
 	m.last[name] = b
 	go func() {
 		m.one.Lock()
-		b.err = m.run(name, b)
+		b.err = m.run(name, force, b)
 		m.one.Unlock()
 		if b.err != nil {
 			log.Printf("image %s: %v", name, b.err)
@@ -152,9 +153,35 @@ func (m *builder) start(name string) *build {
 	return b
 }
 
-func (m *builder) run(name string, b *build) error {
+func (m *builder) run(name string, force bool, b *build) error {
 	ctx, cancel := context.WithTimeout(context.Background(), buildLimit)
 	defer cancel()
+	c := m.d.cluster
+	if c == nil {
+		return m.make(ctx, name, b)
+	}
+	image := DefaultImage
+	if name != "base" {
+		image = m.d.tag(name)
+		x, _ := m.d.recipes.get(name)
+		is, err := inspectImages(ctx, image, DefaultImage)
+		if err != nil {
+			return err
+		}
+		if force || stale(is[image], is[DefaultImage], x.Hash) != "" {
+			if err := m.make(ctx, name, b); err != nil {
+				return err
+			}
+		}
+	}
+	id, err := m.d.imageID(ctx, image)
+	if err != nil {
+		return err
+	}
+	return c.publish(ctx, id, &b.log)
+}
+
+func (m *builder) make(ctx context.Context, name string, b *build) error {
 	x, ok := m.d.recipes.get(name)
 	if !ok {
 		return badf("no image called %q", name)
@@ -236,34 +263,38 @@ func stale(i, base imageInfo, hash string) string {
 // or "" if the image is up to date or not one of ours.
 func (d *Daemon) needsBuild(ctx context.Context, image string) (string, error) {
 	name := d.recipeOf(image)
-	if name == "" {
-		return "", nil
-	}
-	x, ok := d.recipes.get(name)
-	if !ok {
+	if name == "" && d.cluster == nil {
 		return "", nil
 	}
 	is, err := inspectImages(ctx, image, DefaultImage)
-	if err != nil || stale(is[image], is[DefaultImage], x.Hash) == "" {
+	if err != nil {
 		return "", err
 	}
-	return name, nil
+	if name != "" {
+		if x, ok := d.recipes.get(name); ok && stale(is[image], is[DefaultImage], x.Hash) != "" {
+			return name, nil
+		}
+	}
+	if id := is[image].ID; id != "" && d.box.usable(id) != nil {
+		return d.imageName(image), nil // it has to be sent to the registry
+	}
+	return "", nil
 }
 
 // buildFor builds an agent's image in the background and then starts or restarts
 // the agent, on the older image if the new one does not build.
 func (d *Daemon) buildFor(name, recipe string, restart bool) {
-	b := d.builds.start(recipe)
+	b := d.builds.start(recipe, false)
 	go func() {
 		<-b.done
 		defer d.lock(name)()
 		r, err := d.agent(name)
-		if err != nil || !r.On || d.recipeOf(r.Image) != recipe {
+		if err != nil || !r.On || d.imageName(r.Image) != recipe {
 			return // turned off, removed or changed meanwhile
 		}
 		ctx := context.Background()
 		if restart {
-			if _, err := d.imageID(ctx, r.Image); err != nil {
+			if id, err := d.imageID(ctx, r.Image); err != nil || d.box.usable(id) != nil {
 				return // no image at all, so leave the agent as it is
 			}
 			err = d.stop(ctx, name)
@@ -309,11 +340,11 @@ func (d *Daemon) Images(ctx context.Context) ([]api.Image, error) {
 			if why := stale(i, is[DefaultImage], heads[name].Hash); why != "" && i.ID != "" {
 				x.State, x.Note = api.ImageStale, why
 			}
-			if b := d.builds.get(name); b != nil && b.running() {
-				x.State, x.Note = api.ImageBuilding, ""
-			} else if b != nil && b.err != nil && x.State != api.ImageReady {
-				x.Failed, x.Note = true, b.err.Error()
-			}
+		}
+		if b := d.builds.get(name); b != nil && b.running() {
+			x.State, x.Note = api.ImageBuilding, ""
+		} else if b != nil && b.err != nil && (x.State != api.ImageReady || d.cluster != nil) {
+			x.Failed, x.Note = true, b.err.Error()
 		}
 		for _, r := range d.store.all() {
 			if r.Image == tags[n] {
@@ -328,17 +359,21 @@ func (d *Daemon) Images(ctx context.Context) ([]api.Image, error) {
 
 // BuildImage starts a build unless the image is up to date. It does not wait.
 func (d *Daemon) BuildImage(ctx context.Context, name string, force bool) (api.BuildReply, error) {
-	if name == "base" {
+	if name == "base" && d.cluster == nil {
 		return api.BuildReply{}, badf("build the standard image on its own host with: agentctl image update")
 	}
-	if _, err := d.Recipe(name); err != nil {
-		return api.BuildReply{}, err
+	image := DefaultImage
+	if name != "base" {
+		if _, err := d.Recipe(name); err != nil {
+			return api.BuildReply{}, err
+		}
+		image = d.tag(name)
 	}
-	need, err := d.needsBuild(ctx, d.tag(name))
+	need, err := d.needsBuild(ctx, image)
 	if err != nil || need == "" && !force {
 		return api.BuildReply{}, err
 	}
-	d.builds.start(name)
+	d.builds.start(name, force)
 	return api.BuildReply{Started: true}, nil
 }
 

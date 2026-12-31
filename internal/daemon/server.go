@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -34,6 +35,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errRunning
 	}
+	morePath()
 	d, err := New(cfg)
 	if err != nil {
 		return err
@@ -65,6 +67,7 @@ func Run(ctx context.Context, cfg Config) error {
 	go d.watchActivity(ctx)
 	go d.notify.run(ctx)
 	go d.sampler.run(ctx)
+	d.clusters.run(ctx)
 	// A website problem, such as a busy port, must not stop agent management.
 	if err := d.web.start(); err != nil {
 		log.Printf("the website did not start: %v", err)
@@ -157,6 +160,24 @@ func (d *Daemon) localHandler() http.Handler {
 	})
 	m.HandleFunc("POST /v1/notify/test", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, d.notify.test(r.Context()))
+	})
+	m.HandleFunc("GET /v1/clusters", func(w http.ResponseWriter, r *http.Request) {
+		out := []api.Cluster{}
+		for _, x := range d.clusters.list() {
+			out = append(out, x.cluster.about())
+		}
+		reply(w, out, nil)
+	})
+	m.HandleFunc("POST /v1/clusters", func(w http.ResponseWriter, r *http.Request) {
+		var v api.Cluster
+		q, err := decode[api.ClusterRequest](r)
+		if err == nil {
+			v, err = d.clusters.add(r.Context(), q)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("DELETE /v1/clusters/{cluster}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.clusters.drop(r.PathValue("cluster")))
 	})
 	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.web.Status(), nil)
@@ -279,6 +300,20 @@ func (d *Daemon) Handler() http.Handler {
 			err = d.SetImage(name(r), q.Image)
 		}
 		reply(w, nil, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/git", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.GitCommand(bg(r), name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/origin", func(w http.ResponseWriter, r *http.Request) {
+		var v api.Origin
+		repo, err := r.URL.Query().Get("repo"), error(nil)
+		if slices.Contains(d.Repos(), repo) {
+			v, err = d.Origin(r.Context(), repo)
+		} else {
+			err = badf("choose a repository from the list")
+		}
+		reply(w, v, err)
 	})
 	m.HandleFunc("GET /v1/repos", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.Repos(), nil)

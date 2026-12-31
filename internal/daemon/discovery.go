@@ -251,7 +251,11 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 			break
 		}
 	}
-	return append(append([]api.Host{self}, linked...), out...)
+	hosts := []api.Host{self}
+	for _, k := range s.d.clusters.list() {
+		hosts = append(hosts, k.cluster.host())
+	}
+	return append(append(hosts, linked...), out...)
 }
 
 // lowDisk reports whether the disk with agentctl's files is nearly full.

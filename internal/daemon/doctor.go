@@ -25,6 +25,10 @@ func (d *Daemon) Doctor(ctx context.Context) []api.Finding {
 		return strings.TrimSpace(string(s))
 	}
 
+	if d.cluster != nil {
+		d.cluster.doctor(ctx, good, bad)
+		return out
+	}
 	v, err := docker(ctx, "info", "--format", "{{.ServerVersion}} {{.MemoryLimit}} {{.CPUCfsQuota}}")
 	up := err == nil
 	if f := strings.Fields(v); !up || len(f) != 3 {

@@ -22,6 +22,9 @@ const maxShown = 20 // unfetched commits listed before a purge
 // ownsDir reports whether agentctl made the agent's folder, so that a purge may
 // delete it. A shared folder is the owner's.
 func (d *Daemon) ownsDir(r record) bool {
+	if d.cluster != nil {
+		return true
+	}
 	if r.Shared || !nameRE.MatchString(r.Name) || r.Dir != filepath.Join(d.cfg.CloneDir, r.Name) {
 		return false
 	}
@@ -66,19 +69,13 @@ var commitRE = regexp.MustCompile(`^[0-9a-f]{40,64}$`)
 // programs. So git only ever looks at it inside a container that has no network
 // and cannot write, never on the host.
 func (d *Daemon) unsaved(ctx context.Context, r record, out *api.Doomed) error {
-	image := r.Image
-	if _, err := d.imageID(ctx, image); err != nil {
-		image = DefaultImage
-		if _, err := d.imageID(ctx, image); err != nil {
-			return errors.New("there is no image to check it with")
-		}
+	id, err := d.anyImage(ctx, r)
+	if err != nil {
+		return errors.New("there is no image to check it with")
 	}
 	const script = `git --no-optional-locks status --porcelain | wc -l &&
 git log --all HEAD --not --remotes --format='%H %s'`
-	s, err := docker(ctx, "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
-		"--security-opt", "no-new-privileges", "--memory", "1g", "--pids-limit", "100",
-		"--mount", "type=bind,source="+r.Dir+",target="+r.Dir+",readonly", "--workdir", r.Dir,
-		"--entrypoint", "sh", image, "-ec", script)
+	s, err := d.box.inWork(ctx, r, id, script)
 	if err != nil {
 		return fmt.Errorf("git could not read it: %w", err)
 	}
@@ -155,7 +152,7 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 	if now.Check != check {
 		return badf("%s has changed since you were asked, so nothing was deleted; it is now off. Run the command again to see what is new", name)
 	}
-	if _, err := docker(ctx, "rm", d.cname(name)); err != nil && !strings.Contains(err.Error(), "No such container") {
+	if err := d.box.remove(ctx, name); err != nil {
 		return err
 	}
 	// From here on it counts as removed, so a purge that fails can be repeated.
@@ -163,10 +160,10 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 	if err := d.store.put(r); err != nil {
 		return err
 	}
-	if _, err := docker(ctx, "volume", "rm", d.volume(name)); err != nil && !strings.Contains(strings.ToLower(err.Error()), "no such volume") {
+	if err := d.box.deleteHome(ctx, name); err != nil {
 		return err
 	}
-	if now.DeletesDir {
+	if now.DeletesDir && d.cluster == nil { // in a cluster it went with the home
 		if err := deleteTree(r.Dir); err != nil {
 			return err
 		}

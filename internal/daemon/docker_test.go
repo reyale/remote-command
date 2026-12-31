@@ -690,7 +690,7 @@ func created(t *testing.T, typ, image string) (*Daemon, string) {
 	sh(t, "git", "init", "-q", src)
 	sh(t, "git", "-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first")
 	t.Cleanup(func() {
-		exec.Command("docker", "rm", "-f", d.cname("a"), d.setupName("a")).Run()
+		exec.Command("docker", "rm", "-f", d.cname("a"), dockerEngine{d}.setupName("a")).Run()
 		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
 	})
 	a, err := d.Create(t.Context(), "a", api.CreateRequest{Type: typ, Repo: d.Repos()[0]})
@@ -739,7 +739,7 @@ func TestSignInFromTheWebsite(t *testing.T) {
 			if a, _ := d.Get(t.Context(), "a"); a.Auth != x[1] {
 				t.Errorf("signed in with %q", a.Auth)
 			}
-			if !gone(t, "container", "inspect", d.setupName("a")) {
+			if !gone(t, "container", "inspect", dockerEngine{d}.setupName("a")) {
 				t.Error("the sign-in container is still there")
 			}
 			if out := sh(t, "docker", "inspect", c); strings.Contains(out, "sk-test-key") {
@@ -779,7 +779,7 @@ func TestRealClaudeSignIn(t *testing.T) {
 	}
 	d.SignInCancel("a")
 	eventually(t, "it is cancelled", 10*time.Second, func() bool { return signInState(t, d).State == "failed" })
-	eventually(t, "its container is gone", 10*time.Second, func() bool { return gone(t, "container", "inspect", d.setupName("a")) })
+	eventually(t, "its container is gone", 10*time.Second, func() bool { return gone(t, "container", "inspect", dockerEngine{d}.setupName("a")) })
 	if got := stateOf(t, d); got != "needs setup" {
 		t.Errorf("it is %s", got)
 	}
@@ -869,7 +869,7 @@ func TestAgentsGetTheirImageBuilt(t *testing.T) {
 
 	for _, bad := range []string{"USER root", `ENTRYPOINT ["sh"]`} {
 		recipe(bad)
-		b := d.builds.start("x")
+		b := d.builds.start("x", true)
 		<-b.done
 		if b.err == nil || !strings.Contains(b.err.Error(), "USER agent") {
 			t.Errorf("%s: %v", bad, b.err)

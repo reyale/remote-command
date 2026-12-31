@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,6 +64,10 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl hosts                  machines running agentctl on this network
   agentctl hosts link             print a code that lets another host join
   agentctl hosts join CODE        run on the other host
+  agentctl cluster ls | rm NAME   Kubernetes clusters that this host manages
+  agentctl cluster add NAME [--kubeconfig FILE] [--context NAME] [--registry ADDRESS]
+                                  agents there are NAME/AGENT; -h shows more options
+  agentctl fetch CLUSTER/AGENT    bring its commits into the repository you are in
   agentctl hosts leave            unlink this host
   agentctl hosts forget NAME      take a host that is gone off the list
   agentctl hosts new-key          shut out all other hosts; link them again after
@@ -104,6 +109,8 @@ func run(args []string) error {
 		return doctor(c)
 	case "top":
 		return top(c)
+	case "cluster":
+		return clusterCmd(c, rest)
 	case "notify":
 		return notify(c, rest)
 	case "web":
@@ -113,7 +120,7 @@ func run(args []string) error {
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
 		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
-		"new": newSession, "sessions": sessions, "resume": resume,
+		"new": newSession, "fetch": fetch, "sessions": sessions, "resume": resume,
 		"on":      starting(change("PUT", "state", api.StateRequest{State: "on"}, "is on")),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
 		"restart": starting(change("POST", "restart", nil, "restarted")),
@@ -127,12 +134,14 @@ func run(args []string) error {
 	}
 	name := rest[0]
 	if host, n, ok := strings.Cut(name, "/"); ok {
-		self, err := isSelf(c, host)
+		h, err := findHost(c, host)
 		if err != nil {
 			return err
 		}
-		if self {
+		if h.Self {
 			name = n
+		} else if h.Kind == "k8s" {
+			// This host manages it.
 		} else if cmd == "add" || cmd == "setup" || cmd == "attach" {
 			return overSSH(host, append([]string{cmd, n}, rest[1:]...))
 		}
@@ -301,17 +310,17 @@ func doctor(c *api.Client) error {
 	return fmt.Errorf("%d things need attention", problems)
 }
 
-func isSelf(c *api.Client, host string) (bool, error) {
+func findHost(c *api.Client, host string) (api.Host, error) {
 	var hs []api.Host
 	if err := c.Do("GET", "/v1/hosts", nil, &hs); err != nil {
-		return false, err
+		return api.Host{}, err
 	}
 	for _, h := range hs {
 		if h.Name == host && (h.Self || h.Linked) {
-			return h.Self, nil
+			return h, nil
 		}
 	}
-	return false, fmt.Errorf("no linked host called %q; see agentctl hosts", host)
+	return api.Host{}, fmt.Errorf("no linked host called %q; see agentctl hosts", host)
 }
 
 // overSSH runs a command that needs a terminal on another host. The owner's own
@@ -465,13 +474,18 @@ func add(c *api.Client, name string, args []string) error {
 			return err
 		}
 	}
-	if err := c.Do("POST", "/v1/agents", q, nil); err != nil {
+	path := "/v1/agents"
+	if host, n, ok := strings.Cut(name, "/"); ok { // in a cluster
+		path, q.Name = "/v1/hosts/"+url.PathEscape(host)+"/agents", n
+	}
+	if err := c.Do("POST", path, q, nil); err != nil {
 		return err
 	}
 	var a api.Agent
 	if err := c.Do("GET", api.AgentPath(name, ""), nil, &a); err != nil {
 		return err
 	}
+	a.Name = name
 	fmt.Printf("Added %s, working in %s\n", name, a.Dir)
 	if a.Auth == "" { // an agent that was removed and added back is still signed in
 		if err := signIn(c, a, how); err != nil {
@@ -528,6 +542,7 @@ func setup(c *api.Client, name string, args []string) error {
 	if err := c.Do("GET", api.AgentPath(name, ""), nil, &a); err != nil {
 		return err
 	}
+	a.Name = name
 	if err := signIn(c, a, how); err != nil {
 		return err
 	}
@@ -556,8 +571,12 @@ func signIn(c *api.Client, a api.Agent, how signInHow) error {
 	if *account {
 		auth = api.AuthAccount
 	}
-	if a.Image != "base" && !strings.ContainsAny(a.Image, "/:") {
-		if err := buildImage(c, "", a.Image, false); err != nil {
+	host, _, cluster := strings.Cut(name, "/")
+	if !cluster {
+		host = ""
+	}
+	if cluster || a.Image != "base" && !strings.ContainsAny(a.Image, "/:") {
+		if err := buildImage(c, host, a.Image, false); err != nil {
 			return err
 		}
 	}
@@ -577,7 +596,9 @@ func signIn(c *api.Client, a api.Agent, how signInHow) error {
 	}
 	argv := cmd.Argv
 	if interactive() {
-		argv = append([]string{"docker", "run", "-t"}, argv[2:]...)
+		if i := slices.Index(argv, "-i"); i > 0 {
+			argv[i] = "-it"
+		}
 	}
 	p := exec.Command(argv[0], argv[1:]...)
 	p.Stdin, p.Stdout, p.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -731,6 +752,9 @@ func top(c *api.Client) error {
 			if h.Self || s == "online" {
 				s = "no figures yet"
 			}
+			if h.Kind == "k8s" && s == "no figures yet" {
+				s = "no figures; it may have no metrics-server"
+			}
 			fmt.Fprintf(w, "%s\t-\t-\t-\t-\t-\t%s\n", h.Name, s)
 			continue
 		}
@@ -745,8 +769,12 @@ func top(c *api.Client) error {
 		if len(m.Conditions) > 0 {
 			cond = strings.Join(m.Conditions, ", ")
 		}
-		fmt.Fprintf(w, "%s\t%.0f%% of %d\t%s of %s GB\t%.0f%%\t%.2f\t%g CPUs, %s GB\t%s\n",
-			h.Name, m.CPUPercent, h.CPUs, gb(m.MemoryUsedMB), gb(m.MemoryMB), m.DiskPercent, m.Load, cpus, gb(mb), cond)
+		disk, load := fmt.Sprintf("%.0f%%", m.DiskPercent), fmt.Sprintf("%.2f", m.Load)
+		if h.Kind == "k8s" {
+			disk, load = "-", "-"
+		}
+		fmt.Fprintf(w, "%s\t%.0f%% of %d\t%s of %s GB\t%s\t%s\t%g CPUs, %s GB\t%s\n",
+			h.Name, m.CPUPercent, h.CPUs, gb(m.MemoryUsedMB), gb(m.MemoryMB), disk, load, cpus, gb(mb), cond)
 	}
 	fmt.Fprintln(w)
 	w.Flush()

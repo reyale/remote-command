@@ -1,0 +1,200 @@
+//go:build kube
+
+package daemon
+
+// Runs an agent's whole life in a real cluster, with stand-ins for the vendor
+// CLIs. It needs the standard image and a cluster that says where its registry
+// is, as k3d's do:
+//
+//	KUBECONFIG=... go test -tags kube -run InACluster ./internal/daemon
+
+import (
+	"crypto/rand"
+	"errors"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/reyale/remote-command/internal/api"
+)
+
+func until(t *testing.T, what string, limit time.Duration, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(limit); !ok(); time.Sleep(500 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not after %v: %s", limit, what)
+		}
+	}
+}
+
+func TestAgentsLifeInACluster(t *testing.T) {
+	kubeconfig := os.Getenv("KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("KUBECONFIG is not set")
+	}
+	if out, err := exec.Command("docker", "build", "-q", "-t", "agentctl/test:latest", "testdata").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	ctx := t.Context()
+	d := newDaemon(t)
+	d.cfg.Repos = t.TempDir()
+	d.clusters.ctx = ctx
+	id := strings.ToLower(rand.Text()[:8])
+	d.cfg.Images = "agentctl-ktest-" + id + "/"
+	src := source(t, d.cfg.Repos)
+	if err := d.recipes.edit("fake", "FROM agentctl/test:latest\n", ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { exec.Command("docker", "rmi", "-f", d.tag("fake")).Run() })
+	ns := "agentctl-test-" + id
+	if _, err := d.clusters.add(ctx, api.ClusterRequest{Name: "k", Kubeconfig: kubeconfig, Namespace: ns, StorageGB: 1}); err != nil {
+		t.Fatal(err)
+	}
+	x := d.clusters.find("k")
+	c := x.cluster
+	t.Cleanup(func() {
+		for _, stop := range d.clusters.stop {
+			stop()
+		}
+		exec.Command(c.kubectl, "--kubeconfig="+kubeconfig, "delete", "namespace", ns).Run()
+	})
+	get := func() api.Agent {
+		t.Helper()
+		a, err := x.Get(ctx, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	sh := func(script string) string {
+		t.Helper()
+		out, err := c.exec(ctx, "a", "", "sh", "-c", script)
+		if err != nil {
+			t.Fatalf("%s: %v; it said %q", script, err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	running := func(what string) {
+		t.Helper()
+		until(t, what, time.Minute, func() bool {
+			s, err := x.Logs(ctx, "a")
+			return get().State == "running" && err == nil && strings.Contains(s, "ready")
+		})
+	}
+
+	if _, err := x.Create(ctx, "a", api.CreateRequest{Type: "claude", Repo: src, Image: "fake"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SetLimits(ctx, "a", api.LimitsRequest{MemoryMB: 512, CPUs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.SignIn(ctx, "a", api.SignInRequest{Auth: api.AuthAPIKey, Key: "sk-test-key", Trust: true}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "it is signed in", 2*time.Minute, func() bool {
+		s, err := x.SignInStatus(ctx, "a")
+		if err != nil || s.State == "failed" {
+			t.Fatalf("%+v %v", s, err)
+		}
+		return s.State == "done"
+	})
+	running("it runs after signing in")
+	if got := sh(`git -C "$AGENT_DIR" log --format=%s; id -u; ls /var/run/secrets 2>&1 | grep -c 'No such'`); !strings.HasPrefix(got, "first\n") || !strings.HasSuffix(got, "\n1") {
+		t.Errorf("inside: %q", got)
+	}
+	if all, _ := c.get(ctx, "all,configmaps,secrets", "-o", "json"); strings.Contains(all, "sk-test-key") {
+		t.Error("the API key is visible in the cluster's objects")
+	}
+
+	// What it does reaches the daemon.
+	sh(`echo waiting > /run/agentctl/activity`)
+	until(t, "its activity shows", 15*time.Second, func() bool { return get().Activity == api.ActivityWaiting })
+	if out, err := x.Input(ctx, "a", api.InputRequest{Text: "hello"}); err != nil || out.Entered {
+		t.Errorf("pressed Enter on a prompt: %+v %v", out, err)
+	}
+	sh(`echo done > /run/agentctl/activity`)
+	if out, err := x.Input(ctx, "a", api.InputRequest{Text: "hello"}); err != nil || !out.Entered {
+		t.Errorf("%+v %v", out, err)
+	}
+
+	// Limits change without a restart where the cluster can do that.
+	pid := sh("cat /proc/1/stat | cut -d' ' -f22")
+	if err := x.SetLimits(ctx, "a", api.LimitsRequest{MemoryMB: 700}); err != nil && !errors.As(err, new(userError)) {
+		t.Error(err)
+	} else if err == nil {
+		until(t, "the new limit counts", 20*time.Second, func() bool {
+			return strings.Contains(sh("cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes 2>/dev/null; true"), "734003200")
+		})
+	}
+	if now := sh("cat /proc/1/stat | cut -d' ' -f22"); now != pid {
+		t.Error("changing limits restarted it")
+	}
+
+	session := sh("cat ~/.agentctl/session")
+	first, err := x.Sessions(ctx, "a")
+	if err != nil {
+		t.Error(err)
+	}
+	if err := x.SetState(ctx, "a", "off"); err != nil || get().State != "off" {
+		t.Fatalf("%+v %v", get(), err)
+	}
+	if off, err := x.Sessions(ctx, "a"); err != nil || len(off) != len(first) {
+		t.Errorf("while off: %v %v", off, err)
+	}
+	if s, err := x.Logs(ctx, "a"); err != nil || !strings.Contains(s, "started claude") {
+		t.Errorf("output of a pod that is gone: %q %v", s, err)
+	}
+	if err := x.SetState(ctx, "a", "on"); err != nil {
+		t.Fatal(err)
+	}
+	running("it runs again")
+	if got := sh("cat ~/.agentctl/session"); got != session {
+		t.Errorf("another conversation: %s, was %s", got, session)
+	}
+	if to, err := x.Switch(ctx, "a", ""); err != nil {
+		t.Error(err)
+	} else {
+		running("it runs with a new conversation")
+		if got := sh("cat ~/.agentctl/session"); got != to.ID {
+			t.Errorf("got %s, want %s", got, to.ID)
+		}
+	}
+
+	// Kubernetes brings back what dies.
+	was := sh("hostname; cat /proc/1/stat | cut -d' ' -f22")
+	if _, err := c.do(ctx, "delete", "pod", c.pod("a"), "--wait=false"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "a new pod comes", time.Minute, func() bool {
+		out, err := c.exec(ctx, "a", "", "sh", "-c", "hostname; cat /proc/1/stat | cut -d' ' -f22")
+		return err == nil && strings.TrimSpace(out) != was
+	})
+	running("it runs after its pod was deleted")
+
+	// Work that is only in the cluster is noticed before it is deleted.
+	sh(`cd "$AGENT_DIR" && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m precious && touch new`)
+	cmd, err := x.GitCommand(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, src, "-c", "protocol.ext.allow=always", "fetch", "-q", "ext::"+strings.Join(cmd.Argv, " "), "+refs/heads/*:refs/remotes/a/*")
+	sh(`cd "$AGENT_DIR" && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m unfetched`)
+	p, err := x.Doomed(ctx, "a")
+	if err != nil || p.Changes != 1 || p.CommitCount != 1 || !strings.Contains(p.Commits[0], "unfetched") {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if err := d.clusters.drop("k"); err == nil {
+		t.Error("forgot a cluster in use")
+	}
+	if err := x.Purge(ctx, "a", p.Check); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := c.get(ctx, "statefulsets,pods,persistentvolumeclaims", "-o", "name"); err != nil || strings.TrimSpace(left) != "" {
+		t.Errorf("left behind: %s %v", left, err)
+	}
+	if err := d.clusters.drop("k"); err != nil {
+		t.Error(err)
+	}
+}

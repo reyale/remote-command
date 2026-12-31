@@ -827,7 +827,16 @@ func (d *Daemon) All(ctx context.Context) []api.HostAgents {
 	var out []api.HostAgents
 	for _, h := range d.found.Hosts(time.Now()) {
 		x := api.HostAgents{Host: h, Agents: []api.Agent{}}
-		if h.Self {
+		if k := d.clusters.find(h.ID); k != nil {
+			as, _ := k.cluster.agents(ctx)
+			x.Agents = append(x.Agents, as...)
+			x.Host = k.cluster.host() // it may just have stopped answering
+			x.MemoryMB, _ = k.capacity()
+			k.cluster.mu.Lock()
+			x.CPUs, x.Updated = k.cluster.allCPU, k.cluster.seen
+			k.cluster.mu.Unlock()
+			out = append(out, x)
+		} else if h.Self {
 			x.MemoryMB, x.CPUs, x.Updated = d.hostMB, d.hostCPUs, time.Now()
 			as, err := d.List(ctx)
 			if err != nil {
@@ -1015,7 +1024,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 			own.ServeHTTP(w, r)
 		})
 	}
-	return m
+	return d.clusters.route(m)
 }
 
 // hostCalls is what linked hosts may ask about the host itself. Recipes are not

@@ -89,6 +89,36 @@ a recipe is edited on two hosts that are out of contact, one edit wins and the o
 is kept under a name such as `node-laptop`. Recipes are also plain files in
 `~/.local/share/agentctl/images`. Keep passwords and keys out of them.
 
+## Kubernetes
+
+A host can also run agents in a Kubernetes cluster. The cluster then shows up next to
+your hosts, on the website too.
+
+```sh
+agentctl cluster add k8s            # the cluster kubectl uses, or --kubeconfig, --context
+agentctl add k8s/blog --type claude --repo ~/dev/blog
+agentctl attach k8s/blog            # and on, off, logs, set, sessions, remove ...
+agentctl fetch k8s/blog             # in your own copy: brings in its commits
+```
+
+- It needs `kubectl` on that host, and works through it. Only that host can use the
+  cluster; if it is off, agents in the cluster keep running.
+- **Images** go through a registry. agentctl uses the one that the cluster advertises
+  (the `local-registry-hosting` ConfigMap, as k3d makes), or `--registry ghcr.io/NAME`
+  after a `docker login` there. If the registry is private, give the name of a secret
+  in the namespace with `--pull-secret`. The host builds an image if needed and sends
+  what the registry does not have. agentctl does not delete old images there.
+- **Code** is cloned from the repository's `origin`, by the host with its own git
+  access, and copied into the agent's volume. No git credentials go into the cluster,
+  and commits that are not pushed are left out.
+- Each agent is a StatefulSet with one pod and one volume (`--storage`, 20 GB) for its
+  login, conversations and clone. Pods meet the "restricted" security standard and get
+  no access to the cluster's API. Anyone who may read that namespace's volumes or run
+  commands in its pods can read an agent's login.
+- Limits can change without a restart from Kubernetes 1.33 on.
+
+To try it: `k3d cluster create test --registry-create test-registry`.
+
 To hear about it on your phone, use [ntfy](https://ntfy.sh):
 
 ```
@@ -185,6 +215,7 @@ Anyone who can use the daemon's socket or Docker effectively controls the host.
 ```
 go test ./...
 agentctl image update && go test -tags docker ./internal/daemon
+KUBECONFIG=... go test -tags kube -run InACluster ./internal/daemon   # needs a cluster
 ```
 
 The second set runs real containers with stand-in CLIs and needs no login.

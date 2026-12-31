@@ -23,13 +23,14 @@ type container struct {
 	RestartCount int
 	State        struct {
 		Pid    int
-		Status string // created, running, restarting, exited, ...
+		Status string // created, running, restarting, exited, ..., or "starting" in a cluster
 	}
+	Note   string // in a cluster: why it does not start
 	Config struct{ Labels map[string]string }
 }
 
 func (c container) up() bool {
-	return c.State.Status == "running" || c.State.Status == "restarting"
+	return c.State.Status == "running" || c.State.Status == "restarting" || c.State.Status == "starting"
 }
 
 // run executes a command and returns its output, or its error text on failure.
@@ -71,6 +72,10 @@ func dockerIn(ctx context.Context, stdin string, args ...string) (string, error)
 
 // containers returns this daemon's containers by agent name.
 func (d *Daemon) containers(ctx context.Context) (map[string]container, error) {
+	return d.box.list(ctx)
+}
+
+func (d *Daemon) dockerContainers(ctx context.Context) (map[string]container, error) {
 	ids, err := docker(ctx, "ps", "-aq", "--filter", "label="+labelOwner+"="+d.cfg.Owner)
 	if err != nil {
 		return nil, err

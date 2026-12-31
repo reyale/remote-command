@@ -36,6 +36,7 @@ type Agent struct {
 	State         string  `json:"state"`
 	RemoteControl bool    `json:"remote_control"`
 	Activity      string  `json:"activity,omitempty"` // while running, if the agent reports it
+	Note          string  `json:"note,omitempty"`     // why it does not start
 	Building      bool    `json:"building,omitempty"` // its image is being built
 	UsedCPUs      float64 `json:"used_cpus,omitempty"`
 	UsedMemoryMB  int64   `json:"used_memory_mb,omitempty"`
@@ -74,6 +75,33 @@ type AddRequest struct {
 	Image    string  `json:"image,omitempty"`
 	MemoryMB int64   `json:"memory_mb,omitempty"`
 	CPUs     float64 `json:"cpus,omitempty"`
+}
+
+// ClusterRequest adds a Kubernetes cluster. Only the first two are required.
+type ClusterRequest struct {
+	Name         string `json:"name"`
+	Kubeconfig   string `json:"kubeconfig"`
+	Context      string `json:"context,omitempty"`
+	Namespace    string `json:"namespace,omitempty"`
+	Registry     string `json:"registry,omitempty"`      // where this host sends images
+	PullRegistry string `json:"pull_registry,omitempty"` // the same, as the cluster knows it
+	PullSecret   string `json:"pull_secret,omitempty"`
+	StorageGB    int    `json:"storage_gb,omitempty"`
+}
+
+type Cluster struct {
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	Context      string `json:"context"`
+	Namespace    string `json:"namespace"`
+	Registry     string `json:"registry"`
+	PullRegistry string `json:"pull_registry"`
+}
+
+// Origin is where a repository on this host was cloned from.
+type Origin struct {
+	Address  string `json:"address"`
+	Unpushed int    `json:"unpushed"` // commits that are not there
 }
 
 // Recipe is a Dockerfile that adds to the standard image.
@@ -174,6 +202,7 @@ type Host struct {
 	Port     int       `json:"port"` // HTTPS port, 0 if it has none
 	Self     bool      `json:"self"`
 	Linked   bool      `json:"linked"`
+	Kind     string    `json:"kind,omitempty"` // "k8s" for a cluster
 	Status   string    `json:"status"`
 	Degraded bool      `json:"degraded"` // low on disk
 	LastSeen time.Time `json:"last_seen"`
@@ -195,6 +224,7 @@ const (
 	DiskPressure   = "DiskPressure"
 	MemoryPressure = "MemoryPressure"
 	CPUPressure    = "CPUPressure"
+	NodeNotReady   = "NodeNotReady" // clusters only
 )
 
 // HostAgents is a host with its agents. For a linked host that cannot be reached

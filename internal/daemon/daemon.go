@@ -82,6 +82,9 @@ type Daemon struct {
 	notify   *notifier
 	sampler  *sampler
 	recipes  *recipes
+	box      engine
+	cluster  *cluster // if box is one, else nil
+	clusters *clusters
 	builds   *builder
 
 	mu    sync.Mutex
@@ -115,7 +118,8 @@ func New(cfg Config) (*Daemon, error) {
 		signIns:  map[string]*signInJob{},
 		sampler:  newSampler(cfg.Home),
 	}
-	d.builds = &builder{d: d, last: map[string]*build{}}
+	d.box = dockerEngine{d}
+	d.builds = &builder{d: d, one: &sync.Mutex{}, last: map[string]*build{}}
 	if d.recipes, err = openRecipes(cfg.Home, host); err != nil {
 		return nil, fmt.Errorf("reading the image recipes: %w", err)
 	}
@@ -131,6 +135,9 @@ func New(cfg Config) (*Daemon, error) {
 	}
 	if d.links, err = openLinks(d); err != nil {
 		return nil, fmt.Errorf("reading the linked hosts: %w", err)
+	}
+	if d.clusters, err = openClusters(d); err != nil {
+		return nil, fmt.Errorf("reading the clusters: %w", err)
 	}
 	return d, nil
 }
@@ -163,6 +170,8 @@ func state(r record, c container, exists bool) string {
 		return "needs setup"
 	case r.Failed && !up:
 		return "failed"
+	case up && r.On && c.State.Status == "starting":
+		return "starting"
 	case up && c.State.Status == "restarting":
 		return "restarting"
 	case up && r.On:
@@ -181,6 +190,9 @@ func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 		Host: d.host, Name: r.Name, Type: r.Type, Auth: r.Auth, Dir: r.Dir, Image: d.imageName(r.Image),
 		MemoryMB: r.MemoryMB, CPUs: r.CPUs, On: r.On, State: state(r, c, ok),
 		RemoteControl: r.Auth == api.AuthAccount,
+	}
+	if r.On {
+		a.Note = c.Note
 	}
 	building, failed := d.builds.progress(r.Image)
 	a.Building = building && r.On
@@ -225,11 +237,19 @@ func (d *Daemon) Get(ctx context.Context, name string) (api.Agent, error) {
 var nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
 
 func (d *Daemon) checkLimits(memMB int64, cpus float64) error {
-	if memMB < 256 || memMB > d.hostMB {
-		return badf("memory must be between 256m and this host's %dm", d.hostMB)
+	mb, n := d.capacity()
+	of := "this host's"
+	if d.cluster != nil {
+		of = "the largest node's"
+		if mb == 0 { // the cluster does not say; it checks for itself
+			mb, n = 1<<30, 1<<10
+		}
 	}
-	if cpus < 0.1 || cpus > float64(d.hostCPUs) {
-		return badf("cpus must be between 0.1 and this host's %d", d.hostCPUs)
+	if memMB < 256 || memMB > mb {
+		return badf("memory must be between 256m and %s %dm", of, mb)
+	}
+	if cpus < 0.1 || cpus > float64(n) {
+		return badf("cpus must be between 0.1 and %s %d", of, n)
 	}
 	return nil
 }
@@ -253,11 +273,15 @@ func (d *Daemon) Add(ctx context.Context, q api.AddRequest) error {
 		}
 		r.Auth = old.Auth
 	}
+	mb, cpus := d.capacity()
+	if mb == 0 {
+		mb, cpus = 8192, 4
+	}
 	if r.MemoryMB == 0 {
-		r.MemoryMB = d.hostMB / 2
+		r.MemoryMB = mb / 2
 	}
 	if r.CPUs == 0 {
-		r.CPUs = max(1, float64(d.hostCPUs)/2)
+		r.CPUs = max(1, float64(cpus)/2)
 	}
 	if err := d.checkLimits(r.MemoryMB, r.CPUs); err != nil {
 		return err
@@ -265,6 +289,18 @@ func (d *Daemon) Add(ctx context.Context, q api.AddRequest) error {
 	switch {
 	case q.Repo != "" && q.Dir != "":
 		return badf("give either a repo to clone or a folder to share, not both")
+	case q.Dir != "" && d.cluster != nil:
+		return badf("a cluster cannot use a folder on this host; give a repo with --repo")
+	case known && d.cluster != nil && old.Dir != "":
+		r.Dir, r.Source = old.Dir, old.Source
+	case q.Repo != "" && d.cluster != nil:
+		if d.imageName(r.Image) == r.Image {
+			return badf("a cluster uses the standard image or one with a recipe; see: agentctl image ls")
+		}
+		r.Dir, r.Source = d.cluster.work(q.Name), q.Repo
+		if err := d.cluster.fetch(ctx, q.Repo, q.Name); err != nil {
+			return err
+		}
 	case q.Dir != "":
 		if err := d.checkShared(q.Dir); err != nil {
 			return err
@@ -395,71 +431,16 @@ func (d *Daemon) imageID(ctx context.Context, image string) (string, error) {
 	return strings.TrimSpace(id), nil
 }
 
-// start brings an agent up, first recreating its container if the image or
-// settings changed. The caller holds the agent's lock.
+// start brings an agent up. The caller holds the agent's lock.
 func (d *Daemon) start(ctx context.Context, r record) error {
 	id, err := d.imageID(ctx, r.Image)
-	if err != nil {
-		return err
+	if err == nil {
+		err = d.box.start(ctx, r, id)
 	}
-	cs, err := d.containers(ctx)
-	if err != nil {
-		return err
-	}
-	c, ok := cs[r.Name]
-	if ok && c.up() {
-		return nil
-	}
-	if !isDir(r.Dir) {
-		return badf("the agent's folder %s is missing", r.Dir)
-	}
-	hash := configHash(r, id)
-	if ok && c.Config.Labels[labelConfig] != hash {
-		if _, err := docker(ctx, "rm", d.cname(r.Name)); err != nil {
-			return err
-		}
-		ok = false
-	}
-	if ok {
-		if err := d.applyLimits(ctx, r); err != nil {
-			return err
-		}
-	} else {
-		args := append([]string{"create", "--name", d.cname(r.Name), "--restart", "unless-stopped",
-			"--log-opt", "max-size=10m", "--log-opt", "max-file=3",
-			"--label", labelOwner + "=" + d.cfg.Owner, "--label", labelAgent + "=" + r.Name,
-			"--label", labelConfig + "=" + hash}, d.boxArgs(r)...)
-		// Kept outside the clone and the home volume, where the daemon can read it.
-		if err := os.MkdirAll(d.activityDir(r.Name), 0o700); err != nil {
-			return err
-		}
-		args = append(args, "--mount", "type=bind,source="+d.activityDir(r.Name)+",target=/run/agentctl")
-		args = append(args, "--env", "AGENT_AUTH="+r.Auth, id)
-		if _, err := docker(ctx, args...); err != nil {
-			return err
-		}
-		if _, err := dockerIn(ctx, string(scripts), "cp", "-", d.cname(r.Name)+":/"); err != nil {
-			docker(ctx, "rm", d.cname(r.Name)) // or the next start would use it as it is
-			return err
-		}
-	}
-	_, err = docker(ctx, "start", d.cname(r.Name))
 	return err
 }
 
-func (d *Daemon) applyLimits(ctx context.Context, r record) error {
-	_, err := docker(ctx, "update", "--memory", memArg(r.MemoryMB), "--memory-swap", memArg(r.MemoryMB),
-		"--cpus", cpuArg(r.CPUs), d.cname(r.Name))
-	return err
-}
-
-func (d *Daemon) stop(ctx context.Context, name string) error {
-	_, err := docker(ctx, "stop", "-t", "10", d.cname(name))
-	if err != nil && strings.Contains(err.Error(), "No such container") {
-		return nil
-	}
-	return err
-}
+func (d *Daemon) stop(ctx context.Context, name string) error { return d.box.stop(ctx, name) }
 
 func (d *Daemon) SetState(ctx context.Context, name, want string) error {
 	if want != "on" && want != "off" {
@@ -495,7 +476,7 @@ func (d *Daemon) SetState(ctx context.Context, name, want string) error {
 				return err
 			}
 			if ok { // it would be replaced anyway, and a restart of the daemon meanwhile starts agents that have none
-				if _, err := docker(ctx, "rm", d.cname(name)); err != nil {
+				if err := d.box.remove(ctx, name); err != nil {
 					return err
 				}
 			}
@@ -561,11 +542,17 @@ func (d *Daemon) SetLimits(ctx context.Context, name string, q api.LimitsRequest
 		return err
 	}
 	if _, ok := cs[name]; ok {
-		if err := d.applyLimits(ctx, r); err != nil {
+		if err = d.box.limits(ctx, r); err != nil && !errors.Is(err, errLater) {
 			return err
 		}
 	}
-	return d.store.put(r)
+	if err := d.store.put(r); err != nil {
+		return err
+	}
+	if err != nil {
+		return badf("Saved, but this cluster cannot change a running agent, so it counts from the next restart.")
+	}
+	return nil
 }
 
 // Remove deletes the container and keeps the login, conversations and files.
@@ -578,7 +565,7 @@ func (d *Daemon) Remove(ctx context.Context, name string) error {
 	if err := d.stop(ctx, name); err != nil {
 		return err
 	}
-	if _, err := docker(ctx, "rm", d.cname(name)); err != nil && !strings.Contains(err.Error(), "No such container") {
+	if err := d.box.remove(ctx, name); err != nil {
 		return err
 	}
 	r.On, r.Failed, r.Removed = false, false, true
@@ -592,7 +579,7 @@ func (d *Daemon) Attach(ctx context.Context, name string) (api.Command, error) {
 	}
 	c := api.Command{State: a.State}
 	if a.State == "running" || a.State == "started outside agentctl" {
-		c.Argv = []string{"docker", "exec", "-it", d.cname(name), "tmux", "attach-session", "-t", "main"}
+		c.Argv = d.box.attach(name)
 	}
 	return c, nil
 }
@@ -600,28 +587,16 @@ func (d *Daemon) Attach(ctx context.Context, name string) (api.Command, error) {
 // SetupCommand is the sign-in container for the client to run, since signing in
 // needs the owner's terminal. The client adds -t when it has one.
 func (d *Daemon) SetupCommand(ctx context.Context, name, auth string) (api.Command, error) {
-	box, err := d.setupBox(ctx, name, auth)
+	r, err := d.setupCheck(ctx, name, auth)
 	if err != nil {
 		return api.Command{}, err
 	}
-	argv := append([]string{"docker", "run", "--rm", "-i", "--name", d.setupName(name)}, box...)
-	return api.Command{Argv: append(argv, "agent-setup")}, nil
-}
-
-func (d *Daemon) setupName(name string) string { return d.cname(name) + "-setup" }
-
-// setupBox returns the docker arguments of the container that signs an agent in,
-// up to and including the image.
-func (d *Daemon) setupBox(ctx context.Context, name, auth string) ([]string, error) {
-	r, err := d.setupCheck(ctx, name, auth)
-	if err != nil {
-		return nil, err
-	}
 	id, err := d.imageID(ctx, r.Image)
 	if err != nil {
-		return nil, err
+		return api.Command{}, err
 	}
-	return append(d.boxArgs(r), "--env", "AGENT_AUTH="+auth, id), nil
+	argv, err := d.box.setupCommand(ctx, r, auth, id)
+	return api.Command{Argv: argv}, err
 }
 
 // setupCheck says whether an agent can be signed in now.
@@ -634,7 +609,7 @@ func (d *Daemon) setupCheck(ctx context.Context, name, auth string) (record, err
 		return record{}, err
 	}
 	switch a.State {
-	case "running", "restarting", "started outside agentctl":
+	case "running", "restarting", "starting", "started outside agentctl":
 		return record{}, badf("%s is running; run agentctl off %s before changing its sign-in", name, name)
 	}
 	r, err := d.agent(name)
@@ -666,15 +641,9 @@ func (d *Daemon) Logs(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	if a.State == "running" {
-		return docker(ctx, "exec", d.cname(name), "tmux", "capture-pane", "-p", "-S", "-500", "-t", "main")
+		return d.box.exec(ctx, name, "", "tmux", "capture-pane", "-p", "-S", "-500", "-t", "main")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	out, err := run(ctx, "docker", "logs", "--tail", "200", d.cname(name))
-	if err != nil && strings.Contains(err.Error(), "No such container") {
-		return "", badf("%s has not run yet", name)
-	}
-	return out, err
+	return d.box.logs(ctx, name)
 }
 
 // reconcile finishes changes that a daemon crash left half done. A container
@@ -743,7 +712,7 @@ func (d *Daemon) watch(ctx context.Context) {
 		}
 		cs, err := d.containers(ctx)
 		if err != nil {
-			if ctx.Err() == nil {
+			if ctx.Err() == nil && d.cluster == nil { // a cluster logs when it goes away
 				log.Printf("checking agents: %v", err)
 			}
 			continue
@@ -779,7 +748,7 @@ func (d *Daemon) fail(ctx context.Context, name string) error {
 		return nil
 	}
 	log.Printf("%s keeps crashing; stopping it", name)
-	d.notify.send(name, "crash")
+	d.notify.send(d.label(name), "crash")
 	r.Failed = true
 	if err := d.store.put(r); err != nil {
 		return err
