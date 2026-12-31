@@ -50,7 +50,7 @@ func (d *Daemon) Doctor(ctx context.Context) []api.Finding {
 	unit := ask("systemctl", "--user", "is-enabled", "agentctl.service")
 	switch {
 	case unit != "enabled":
-		bad("agentctl daemon install", "The daemon is not installed as a service, so it does not start by itself")
+		bad("agentctl install", "The daemon is not installed as a service, so it does not start by itself")
 	case linger != "yes":
 		bad("sudo loginctl enable-linger "+ask("id", "-un"), "The daemon only starts when you log in, not at boot")
 	default:

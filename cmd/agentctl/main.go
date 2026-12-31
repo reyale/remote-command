@@ -44,7 +44,7 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl job NAME               its latest job, with the agent's last message
   agentctl new NAME               start a fresh conversation, keep the old one
   agentctl sessions NAME          list its conversations
-  agentctl resume NAME ID         go back to one (these three: Claude only)
+  agentctl resume NAME ID         go back to one
   agentctl set NAME [--memory 12g] [--cpus 6] [--image NAME]
   agentctl migrate NAME NODE      move it to another node, with its login,
                                   conversations and files
@@ -80,7 +80,9 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl hosts leave            unlink this host
   agentctl hosts forget NAME      take a host that is gone off the list
   agentctl hosts new-key          shut out all other hosts; link them again after
-  agentctl daemon install | run
+  agentctl install [--check]      install or update this program and its service, after
+                                  checking the host; --check does only that
+  agentctl daemon run
   agentctl version                of this command; nodes shows every host's
 
 A node is a host or a Kubernetes cluster. An agent on another one is NODE/NAME, as
@@ -116,6 +118,8 @@ func run(args []string) error {
 		v := daemon.Version()
 		fmt.Printf("agentctl %s, protocol %d\n", cmp.Or(v.Build, "unknown"), v.Protocol)
 		return nil
+	case "install":
+		return install(rest)
 	case "daemon":
 		return daemonCmd(home, rest)
 	case "nodes":
@@ -126,7 +130,7 @@ func run(args []string) error {
 	case "hosts":
 		return hosts(c, rest)
 	case "doctor":
-		return doctor(c)
+		return doctor(c, false)
 	case "top":
 		return top(c)
 	case "cluster":
@@ -299,14 +303,15 @@ func sessions(c *api.Client, name string, args []string) error {
 	return nil
 }
 
-func doctor(c *api.Client) error {
+// doctor shows what is wrong on this host, and unless here is set, on linked ones.
+func doctor(c *api.Client, here bool) error {
 	var hs []api.Node
 	if err := c.Do("GET", "/v1/nodes", nil, &hs); err != nil {
 		return err
 	}
 	problems := 0
 	for _, h := range hs {
-		if !h.Self && !h.Linked {
+		if !h.Self && (here || !h.Linked) {
 			continue
 		}
 		fmt.Println(h.Name)
@@ -319,7 +324,7 @@ func doctor(c *api.Client) error {
 		}
 		if h.Outdated {
 			fs = append(fs, api.Finding{Text: "It is behind: another linked host runs a newer agentctl than its " + cmp.Or(h.Version.Build, "unknown"),
-				Fix: "install the newer agentctl there, then: systemctl --user restart agentctl"})
+				Fix: "run install.sh there again"})
 		}
 		for _, f := range fs {
 			mark := "ok"
@@ -1095,7 +1100,7 @@ func imageUpdate() error {
 
 func daemonCmd(home string, args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: agentctl daemon install | run")
+		return errors.New("usage: agentctl daemon run")
 	}
 	switch args[0] {
 	case "run":
@@ -1107,52 +1112,7 @@ func daemonCmd(home string, args []string) error {
 		defer stop()
 		return daemon.Run(ctx, cfg)
 	case "install":
-		return install()
+		return install(nil) // its old name
 	}
 	return fmt.Errorf("unknown daemon command %q", args[0])
-}
-
-func install() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	if exe, err = filepath.EvalSymlinks(exe); err != nil {
-		return err
-	}
-	conf, err := os.UserConfigDir()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(conf, "systemd", "user")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	unit := fmt.Sprintf(`[Unit]
-Description=agentctl daemon
-
-[Service]
-ExecStart="%s" daemon run
-Restart=always
-RestartSec=2
-
-[Install]
-WantedBy=default.target
-`, exe)
-	if err := os.WriteFile(filepath.Join(dir, "agentctl.service"), []byte(unit), 0o644); err != nil {
-		return err
-	}
-	for _, a := range [][]string{{"daemon-reload"}, {"enable", "agentctl.service"}, {"restart", "agentctl.service"}} {
-		p := exec.Command("systemctl", append([]string{"--user"}, a...)...)
-		p.Stdout, p.Stderr = os.Stdout, os.Stderr
-		if err := p.Run(); err != nil {
-			return fmt.Errorf("systemctl --user %s: %v", a[0], err)
-		}
-	}
-	fmt.Println("The agentctl daemon is running and starts when you log in.")
-	out, err := exec.Command("loginctl", "show-user", strconv.Itoa(os.Getuid()), "-p", "Linger", "--value").Output()
-	if err != nil || strings.TrimSpace(string(out)) != "yes" {
-		fmt.Println("To start it at boot without logging in, run: sudo loginctl enable-linger $USER")
-	}
-	return nil
 }

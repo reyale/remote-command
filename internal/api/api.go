@@ -481,7 +481,7 @@ func (c *Client) Do(method, path string, in, out any) error {
 	if err != nil {
 		var op *net.OpError
 		if errors.As(err, &op) && op.Op == "dial" {
-			return errors.New("the agentctl daemon is not running; start it with: agentctl daemon install")
+			return errors.New("the agentctl daemon is not running; start it with: agentctl install")
 		}
 		return err
 	}

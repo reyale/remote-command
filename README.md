@@ -266,8 +266,8 @@ New versions add calls and fields and keep the old ones, so the last case is for
 cannot be made that way. Hosts from before this was told count as protocol 0. A cluster has no
 version of its own, since its host's daemon does the work.
 
-`agentctl version` shows the build of the command itself. To update a host, install the new
-program there and run `systemctl --user restart agentctl`; its agents keep running.
+`agentctl version` shows the build of the command itself. To update a host, run the
+[installer](#install) there again; its agents keep running.
 
 ### How images work
 
@@ -355,7 +355,8 @@ under a name such as `golang-laptop`.
 
 | Path | |
 | --- | --- |
-| `cmd/agentctl` | the command line, and installing the service |
+| `install.sh`, `cmd/agentctl/install.go` | building and installing agentctl, with the checks before it |
+| `cmd/agentctl` | the command line |
 | `internal/api` | the types and client that both sides share |
 | `internal/daemon/server.go`, `daemon.go`, `store.go` | the API, an agent's life, what is saved |
 | `internal/daemon/engine.go`, `docker.go`, `kube.go` | Docker and Kubernetes |
@@ -448,15 +449,34 @@ whether it can be tricked, but what it can reach when it is. Five rules follow f
 
 ## Install
 
-Needs Linux with systemd, Docker (your user must be able to run `docker`), git
-and Go 1.27 or newer.
+```
+curl -fsSL https://raw.githubusercontent.com/reyale/remote-command/main/install.sh | bash
+```
 
-```
-go build -o ~/.local/bin/agentctl ./cmd/agentctl
-agentctl image update                      # build the standard image
-agentctl daemon install                    # run the daemon as a user service
-sudo loginctl enable-linger $USER          # start it at boot without a login
-```
+Run the same command again to update. It works for your user and does not use sudo. To read it
+first, clone the repository and run `./install.sh`; with `--check` it only looks whether
+agentctl would work here.
+
+It needs Linux with systemd, git, and Docker that you may use. It builds the program with your
+Go, or in a container if you have none. Before it changes anything it checks:
+
+| Check | If not |
+| --- | --- |
+| You are not root, and systemd runs services for you | stops |
+| git is there, and Docker answers you | stops |
+| There is disk space for the standard image, and its sources can be reached (only if it is not built yet) | stops |
+| No move, job or image build is under way (when updating) | stops |
+| Docker can limit memory and CPUs, and is of a tested kind | warns |
+| Port 7443 is free and `~/.local/bin` is in your `PATH` | warns |
+
+It names all problems at once, with what to do about each. Then it puts the program in
+`~/.local/bin`, starts the daemon as a service of your user and waits until it answers. If a
+new version does not start, the one from before is put back. A first installation also builds
+the standard image, which takes some minutes. Agents keep running during an update.
+
+The daemon should start at boot, before you log in. The installer turns that on if it may.
+If not, it shows the command for it, `sudo loginctl enable-linger $USER`. Later, `agentctl
+doctor` looks for problems on all your nodes.
 
 ## Use
 
@@ -774,7 +794,7 @@ password does not end it.
 ## Other hosts
 
 `agentctl nodes` also lists machines on your local network that run agentctl but are not
-linked. To link two of them:
+linked. [Install](#install) it on each, then link two of them:
 
 ```
 agentctl hosts link            # on one: prints a code, good for 15 minutes
