@@ -532,6 +532,9 @@ func (c *cluster) saved(name string) string { return filepath.Join(c.d.activityD
 func (c *cluster) output(ctx context.Context, name string) (string, error) {
 	// After a crash, what matters is the output of the run before.
 	before, _ := c.call(ctx, 20*time.Second, "", "logs", c.pod(name), "-c", "agent", "--tail=200", "--previous")
+	if strings.HasPrefix(before, "unable to retrieve container logs") {
+		before = "" // already cleaned up; kubectl prints this as if it were output
+	}
 	now, err := c.call(ctx, 20*time.Second, "", "logs", c.pod(name), "-c", "agent", "--tail=200")
 	return before + now, err
 }
