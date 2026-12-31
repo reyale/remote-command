@@ -1,19 +1,22 @@
 # agentctl
 
-Runs Claude, Codex and Antigravity (agy) agents across a cluster of your own machines
-and Kubernetes clusters, and manages them all as one.
+Runs coding agents across a cluster of your own machines and Kubernetes clusters, and
+manages them all as one. It does not depend on one vendor: Claude, Codex and Antigravity
+(agy) run side by side, with the same commands and the same website.
 
 - **One cluster, no central server.** Hosts find each other on the local network, and
   linking them takes one code. From then on any host can manage the agents on all of them.
 - **Hosts and Kubernetes side by side.** A Kubernetes cluster is one more node for agents,
-  next to your hosts, with the same commands and the same website.
-- **Agents that move and talk.** A Claude agent can move to another node with its
-  conversation and files, and Claude agents can message each other wherever they run.
+  next to your hosts.
 - **Agents that last.** Each runs in a container of its own, comes back after a crash or
   reboot, and resumes its conversation.
-- **Within reach.** Attach from a terminal, or use the website from your phone. Claude
-  agents can also notify you there when they are done or need an answer. Agents signed in
-  with a vendor account can work with that vendor's phone app too.
+- **Agents that move and talk.** An agent can move to another node with its conversation and
+  files, and agents can message each other wherever they run.
+- **Within reach.** Attach from a terminal, or use the website from your phone, and get a
+  notification when an agent is done or needs an answer.
+
+Not everything is built for every agent yet: see
+[what works with which agent](#what-works-with-which-agent).
 
 **How it is built:** [Architecture](#architecture)
 
@@ -56,7 +59,7 @@ flowchart TB
 | Commands, website and REST API | the same | the same, but it cannot share a folder of yours (`--dir`) |
 | An agent is | a Docker container | a StatefulSet with one pod |
 | Its files are in | a Docker volume and a folder on the host | a volume in the cluster |
-| Claude agents can move to | any other node | any other node |
+| Agents can move to | any other node | any other node |
 | Managed by | its own daemon | the daemon of a host that can reach it, with `kubectl` |
 
 The last row is the one real difference. No daemon runs in a cluster, so a host's
@@ -102,6 +105,32 @@ flowchart TB
 
 The code uses Go's standard library only. The website is plain HTML, CSS and JavaScript
 inside the program.
+
+### What works with which agent
+
+To agentctl an agent is a command line program in a terminal, in a container. Most of it needs
+to know no more than that. An agent's type only decides four things: how to start it, how to
+sign in, how to resume its conversation, and how it reports what it is doing.
+
+The last one is so far only built for Claude, through its hooks, and most of what follows from
+it is too:
+
+| | Claude | Codex | agy |
+| --- | --- | --- | --- |
+| Run on hosts and in Kubernetes, with limits and images | yes | yes | yes |
+| Attach, and use its screen on the website | yes | yes | yes |
+| Come back after a crash or reboot, and resume | yes | yes | yes |
+| Notify you when it keeps crashing | yes | yes | yes |
+| Use the vendor's phone app, with a vendor account | yes | not yet | yes |
+| Add it from the website | yes | yes | command line only |
+| Show what it is doing, and notify you when it is done or asks | yes | not yet | not yet |
+| One-off jobs | yes | not yet | not yet |
+| Messages between agents | yes | not yet | not yet |
+| Move to another node | yes | not yet | not yet |
+| Switch between conversations | yes | not yet | not yet |
+
+"Not yet" means not built, not ruled out. A type is added in the scripts in
+`images/base` and the places in `internal/daemon` that check an agent's `Type`.
 
 ### One place for changes
 
@@ -161,7 +190,7 @@ follows the third through `kubectl`.
   brings agents back after a crash or reboot, and they do not need the daemon to run.
   `agent-run` then resumes the saved conversation. The daemon stops an agent that
   restarts five times in ten minutes and marks it `failed`.
-- **Activity.** Claude's hooks write one word, such as `working` or `done`, to
+- **Activity.** The agent's hooks write one word, such as `working` or `done`, to
   `/run/agentctl/activity`. The daemon reads it once a second. Notifications, jobs, the
   colours on the website and the choice of when to announce a message all follow from it.
   Codex and agy have no such hooks here, so only their containers' state is known.
@@ -371,7 +400,8 @@ after listing commits you have not fetched.
 running unattended: start at boot, disk space, old images and crashed agents. It
 also mentions hosts that sleep when idle, since their agents pause meanwhile.
 
-Claude agents can also switch between conversations:
+Some agents can also switch between conversations
+([which](#what-works-with-which-agent)):
 
 ```
 agentctl new blog                          # start fresh, keep the old one
@@ -382,7 +412,7 @@ agentctl resume blog 1a2b3c4d              # go back to one
 Switching interrupts what the agent is doing. Its files are the same in every
 conversation.
 
-`agentctl ls` and the website show what each Claude agent is doing: ready,
+`agentctl ls` and the website show what each agent is doing, if it reports that: ready,
 working, waiting for you, done, or stopped by an error.
 
 `agentctl top` shows how busy each node and agent is, and how much of each node is
@@ -488,7 +518,7 @@ The website has a **Move** button for the same.
   both on: they share a login.
 - If there is an old copy where it goes, you are told what that has that the agent lacks,
   and can have it replaced.
-- This works for Claude agents with a clone of their own. An agent that shares one of
+- This works for agents with a clone of their own, and [so far only for Claude](#what-works-with-which-agent). An agent that shares one of
   your folders (`--dir`) stays where it is.
 
 ## Website
@@ -510,7 +540,7 @@ moves.
 
 Agents lists the agents and can move them, by dragging one to another node
 or with Move. It can also turn them on or off, restart them, change their
-limits or image, and switch between a Claude agent's conversations. Screen shows an
+limits or image, and switch between an agent's conversations. Screen shows an
 agent's terminal and lets you type into it and answer its prompts, so whoever has
 the password can tell your agents what to do. Images shows what is built on each host,
 with the recipes, and can start a build.
@@ -551,7 +581,7 @@ agentctl job blog "Update the dependencies, run the tests and commit"
 agentctl job blog                # how it goes, then the agent's last message
 ```
 
-This turns a Claude agent on, has it do one thing, and turns it off again. `--new` does it
+This turns an agent on ([so far only Claude](#what-works-with-which-agent)), has it do one thing, and turns it off again. `--new` does it
 in a fresh conversation, and `--wait` waits and prints the agent's last message, with an
 error code if it failed. An agent that was on already stays on.
 
@@ -564,7 +594,8 @@ error code if it failed. An agent that was on already stays on.
 
 ## Messages between agents
 
-Claude agents can find and message each other, on any node. They are
+Agents can find and message each other, on any node
+([so far only Claude](#what-works-with-which-agent)). They are
 told how when they start, so you can just say "ask the shop agent which port it uses".
 Inside an agent:
 
@@ -633,7 +664,7 @@ A job is most often all you need; see "One-off jobs". It can also take `"fresh":
 `"hours":2`. It is over once it has an `ended`, and then its `state` is `done` or `failed`.
 
 To do the steps yourself: turning an agent on returns before it is ready: ask for the agent until its `activity` is
-`ready`. Work is only taken by a Claude agent that is `ready`, `done` or `stopped by an
+`ready`. Work is only taken by an agent that is `ready`, `done` or `stopped by an
 error`, and the call returns once it has begun. Then ask until `activity` is `done`,
 `stopped by an error` or `waiting for you`.
 
