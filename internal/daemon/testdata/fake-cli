@@ -1,7 +1,12 @@
 #!/bin/bash
 # Behaves like a vendor CLI as far as agentctl can tell.
 name=$(basename "$0")
-echo "$name $*" >> ~/calls
+line=$name
+for a; do # the long instruction would only be in the way
+  [[ $was == --append-system-prompt ]] && a=...
+  line+=" $a" was=$a
+done
+echo "$line" >> ~/calls
 case "$name $*" in
 "claude auth login") echo signed-in > ~/login; exit 0 ;;
 "codex login --with-api-key") cat > ~/login; exit 0 ;;

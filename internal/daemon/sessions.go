@@ -30,6 +30,7 @@ var scriptFiles = []scriptFile{
 	{"agent-run", "usr/local/bin/", 0o755},
 	{"agent-session-hook", "usr/local/bin/", 0o755},
 	{"agent-activity-hook", "usr/local/bin/", 0o755},
+	{"agent-msg", "usr/local/bin/", 0o755},
 	{"claude-settings.json", "opt/agentctl/", 0o644},
 	{"tmux.conf", "opt/agentctl/", 0o644},
 }

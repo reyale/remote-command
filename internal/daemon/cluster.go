@@ -171,6 +171,7 @@ func (s *clusters) begin(x *Daemon) { // the caller holds mu
 	})
 	all.Go(func() { x.watchActivity(ctx) })
 	all.Go(func() { x.runJobs(ctx) })
+	all.Go(func() { x.runMessages(ctx) })
 	all.Go(func() { x.cluster.run(ctx) })
 	s.stop[x.host] = func() { cancel(); all.Wait() }
 }

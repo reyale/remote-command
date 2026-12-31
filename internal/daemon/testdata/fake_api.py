@@ -1,10 +1,15 @@
 # A scripted Messages API for the real Claude CLI. The last user text picks the reply.
-import json,http.server,time
+import json,http.server,re,time
 def blocks_for(msgs):
     c=[m for m in msgs if m['role']=='user'][-1]['content']
+    run=lambda s: [{'type':'tool_use','id':'toolu_%d'%time.time_ns(),'name':'Bash','input':{'command':s,'description':'x'}}]
     if isinstance(c,list) and c[-1].get('type')=='tool_result':
+        m=re.search(r'agent-msg send --re [0-9a-f-]+ [^ ]+ ',json.dumps(c))
+        if m: return run(m[0]+"'pong, it'\"'\"'s here'")
         return [{'type':'text','text':'All finished.'}]
     t=c if isinstance(c,str) else ' '.join(b.get('text','') for b in c if b.get('type')=='text')
+    m=re.search(r'\[agentctl\].*(agent-msg read.*)',t)
+    if m: return run(m[1].strip())
     t=t.lower()
     if 'please run' in t: return [{'type':'tool_use','id':'toolu_%d'%time.time_ns(),'name':'Bash','input':{'command':'touch /tmp/x; sleep 6; echo ran > made.txt','description':'x'}}]
     if 'please ask' in t: return [{'type':'tool_use','id':'toolu_%d'%time.time_ns(),'name':'AskUserQuestion','input':{'questions':[{'question':'Which?','header':'Pick','multiSelect':False,'options':[{'label':'A','description':'a'},{'label':'B','description':'b'}]}]}}]

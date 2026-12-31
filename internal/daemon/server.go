@@ -66,6 +66,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}()
 	go d.watchActivity(ctx)
 	go d.runJobs(ctx)
+	go d.runMessages(ctx)
 	go d.notify.run(ctx)
 	go d.sampler.run(ctx)
 	d.clusters.run(ctx)
@@ -296,6 +297,13 @@ func (d *Daemon) Handler() http.Handler {
 			v, err = d.Input(bg(r), name(r), q)
 		}
 		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/message", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.Message](r)
+		if err == nil {
+			err = d.Deliver(r.Context(), name(r), q)
+		}
+		reply(w, nil, err)
 	})
 	m.HandleFunc("GET /v1/agents/{name}/job", func(w http.ResponseWriter, r *http.Request) {
 		v, err := d.Job(name(r))

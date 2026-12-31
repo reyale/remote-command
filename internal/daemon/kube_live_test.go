@@ -119,6 +119,17 @@ func TestAgentsLifeInACluster(t *testing.T) {
 		t.Error("the API key is visible in the cluster's objects")
 	}
 
+	// Messages reach the daemon, and the agent.
+	if got := sh(`agent-msg list; agent-msg send k/nobody hi 2>&1 || true`); !strings.Contains(got, "k/a\tclaude agent") || !strings.Contains(got, "Not sent: there is no agent") {
+		t.Errorf("%q", got)
+	}
+	if err := x.Deliver(ctx, "a", api.Message{ID: idA, From: "magus/blog", Text: "hello there"}); err != nil {
+		t.Error(err)
+	}
+	if got := sh(`agent-msg read ` + idA); !strings.Contains(got, "hello there") {
+		t.Errorf("%q", got)
+	}
+
 	// What it does reaches the daemon.
 	sh(`echo waiting > /run/agentctl/activity`)
 	until(t, "its activity shows", 15*time.Second, func() bool { return get().Activity == api.ActivityWaiting })

@@ -92,6 +92,15 @@ type Work struct {
 	Ended    time.Time `json:"ended,omitzero"`
 }
 
+// Message is from one agent to another. Nothing says whether it will be answered.
+type Message struct {
+	ID   string    `json:"id"`
+	From string    `json:"from"`         // HOST/NAME, set by the sender's daemon
+	Re   string    `json:"re,omitempty"` // ID of the message that this answers
+	Sent time.Time `json:"sent"`
+	Text string    `json:"text"`
+}
+
 // InputRequest is text to type into an agent's terminal, or one key to press.
 type InputRequest struct {
 	Text string `json:"text,omitempty"`

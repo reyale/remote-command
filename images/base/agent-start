@@ -2,7 +2,7 @@
 # Container main process. Holds the vendor CLI in tmux so people can attach,
 # and exits when the CLI exits so that Docker restarts it.
 mkdir -p ~/.agentctl
-rm -f /run/agentctl/activity
+rm -rf /run/agentctl/activity /run/agentctl/out /run/agentctl/in
 trap 'tmux kill-server 2>/dev/null; exit 0' TERM INT
 tmux -f /opt/agentctl/tmux.conf new-session -d -s main -x 200 -y 50 agent-run || exit 1
 echo "$(date -Is) started $AGENT_TYPE"

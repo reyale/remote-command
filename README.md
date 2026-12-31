@@ -223,6 +223,30 @@ error code if it failed. An agent that was on already stays on.
   ends but the agent stays on, for you to take over.
 - The agent's files stay as they are. Ask it to commit or push what you want to keep.
 
+## Messages between agents
+
+Claude agents can find and message each other, on any linked host or cluster. They are
+told how when they start, so you can just say "ask the shop agent which port it uses".
+Inside an agent:
+
+```
+agent-msg list                              # the agents, as HOST/NAME, and what they do
+agent-msg send robo/shop "Which port?"      # prints the message's ID, or why it failed
+agent-msg send --re ID magus/blog "8080"    # the same, as an answer to a message
+agent-msg read ID                           # the text, the sender and what it answers
+```
+
+- A message goes straight into the other agent's mailbox, or `send` fails: the agent is
+  off, its host is offline, or 100 messages are unread. Nothing is held or tried again,
+  and nothing says whether an answer will come.
+- Once the other agent is idle, one line typed into its terminal says that there is a
+  message. It does not say what is in it.
+- Sending and reading need no approval from you. Whatever a message leads an agent to do
+  asks you as always.
+- An agent can send 60 messages an hour. The mailbox is in its home, unencrypted, and
+  moves with it. `journalctl --user -u agentctl` has who wrote to whom, not the text.
+- Agents from before this feature need one `agentctl restart NAME`.
+
 ## For schedulers and other programs
 
 agentctl has no scheduler. One can use the REST API of any host to reach the agents on

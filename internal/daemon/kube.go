@@ -568,6 +568,10 @@ func (c *cluster) attach(name string) []string {
 
 const readActivity = `echo "$(head -c 32 /run/agentctl/activity 2>/dev/null | tr -d "\\0")"`
 
+// watchAgent prints that once a second, then a "|" and whether the agent has calls
+// for the daemon.
+const watchAgent = `while echo "$(head -c 32 /run/agentctl/activity 2>/dev/null | tr -d "\\0")|$(ls /run/agentctl/out 2>/dev/null | head -c 1)"; do sleep 1; done`
+
 func (c *cluster) activity(ctx context.Context, r record) string {
 	if r.Type != "claude" {
 		return ""
@@ -802,12 +806,14 @@ func (d *Daemon) GitCommand(ctx context.Context, name string) (api.Command, erro
 // ends when the pod does, or when nothing is heard any more.
 func (c *cluster) follow(ctx context.Context, name string) {
 	file := filepath.Join(c.d.activityDir(name), "activity")
+	calls := filepath.Join(c.d.activityDir(name), "out") // as with Docker, but only to say that there are some
 	defer os.Remove(file)
+	defer os.RemoveAll(calls)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	silence := time.AfterFunc(30*time.Second, cancel)
 	defer silence.Stop()
-	p := exec.CommandContext(ctx, c.kubectl, c.args(execArgs(c.pod(name), false, []string{"sh", "-c", "while " + readActivity + "; do sleep 1; done"}))...)
+	p := exec.CommandContext(ctx, c.kubectl, c.args(execArgs(c.pod(name), false, []string{"sh", "-c", watchAgent}))...)
 	out, err := p.StdoutPipe()
 	if err != nil || p.Start() != nil {
 		return
@@ -817,9 +823,14 @@ func (c *cluster) follow(ctx context.Context, name string) {
 	lines := bufio.NewScanner(io.LimitReader(out, 1<<30))
 	for lines.Scan() {
 		silence.Reset(30 * time.Second)
-		w := strings.TrimSpace(lines.Text())
-		if activities[w] == "" {
+		w, call, _ := strings.Cut(lines.Text(), "|")
+		if w = strings.TrimSpace(w); activities[w] == "" {
 			w = ""
+		}
+		if call == "" {
+			os.RemoveAll(calls)
+		} else {
+			os.MkdirAll(filepath.Join(calls, "some"), 0o700)
 		}
 		if w == was {
 			continue

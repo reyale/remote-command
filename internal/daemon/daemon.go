@@ -95,6 +95,7 @@ type Daemon struct {
 	locks map[string]*sync.Mutex
 
 	jobs    *jobs
+	mail    mail
 	signIns map[string]*signInJob // guarded by mu
 	moves   map[string]*moveJob   // the same
 }

@@ -13,7 +13,8 @@ claude)
   export CLAUDE_CODE_TMPDIR=/tmp/agent
   mkdir -p "$CLAUDE_CODE_TMPDIR"
   # Claude defaults to auto mode; the owner answers prompts unless they change it.
-  args=(--settings /opt/agentctl/claude-settings.json --permission-mode default)
+  args=(--settings /opt/agentctl/claude-settings.json --permission-mode default
+    --append-system-prompt "$(agent-msg guide)")
   [[ $AGENT_AUTH == account ]] && args+=(--remote-control "$AGENT_NAME")
   if [[ -n $session ]] && has "$HOME/.claude/projects/*/$session.jsonl"; then
     args+=(--resume "$session")
