@@ -60,8 +60,8 @@ claude)
   ;;
 codex)
   # Codex's own sandbox cannot run inside Docker's default restrictions, so the
-  # container is the sandbox. Marking the project untrusted makes Codex use its
-  # stricter approval behaviour, so prompts stay on.
+  # container is the sandbox. An untrusted project makes Codex ask before commands;
+  # agent-run makes it trusted where managed settings see to that.
   mkdir -p ~/.codex
   cat > ~/.codex/config.toml <<EOF
 sandbox_mode = "danger-full-access"

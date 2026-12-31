@@ -21,7 +21,7 @@ import (
 // sent anything, and nothing is taken from them, until they are updated.
 // 0 stands for builds from before hosts told their version.
 const (
-	protocol       = 2 // 2 added terminals
+	protocol       = 3 // 2 added terminals, 3 moving Codex and agy agents and messages to them
 	oldestProtocol = 0
 )
 

@@ -1,0 +1,38 @@
+{
+  "agentctl": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/agent-activity-hook agy"
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "/usr/local/bin/agent-activity-hook agy"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/agent-activity-hook agy"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/local/bin/agent-activity-hook agy"
+          }
+        ]
+      }
+    ]
+  }
+}

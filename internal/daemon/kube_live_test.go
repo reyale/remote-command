@@ -189,6 +189,10 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if got := sh("cat ~/.agentctl/session"); got != session {
 		t.Errorf("another conversation: %s, was %s", got, session)
 	}
+	// Codex's prompts depend on this file, so the agent must not be able to change it.
+	if got := sh("head -c 9 /etc/codex/requirements.toml; stat -c ' %U' /etc/codex /etc/codex/requirements.toml; rm -f /etc/codex/requirements.toml 2>/dev/null || echo kept"); !strings.HasPrefix(got, "# Codex's root\n root\nkept") {
+		t.Errorf("Codex's managed settings: %q", got)
+	}
 	if to, err := x.Switch(ctx, "a", ""); err != nil {
 		t.Error(err)
 	} else {

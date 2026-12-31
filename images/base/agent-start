@@ -2,7 +2,30 @@
 # Container main process. Holds the vendor CLI in tmux so people can attach,
 # and exits when the CLI exits so that Docker restarts it.
 mkdir -p ~/.agentctl
-rm -rf /run/agentctl/activity /run/agentctl/out /run/agentctl/in
+run=/run/agentctl
+rm -rf $run/activity $run/.agy $run/out $run/in
+
+# Codex has no hook for being ready at first, for a request that fails, or for a
+# question before the first use. Its title tells: it is "Ready" whenever it is idle.
+still=0
+watch_codex() {
+  local title word say=
+  title=$(tmux display-message -p -t main '#{pane_title}' 2>/dev/null)
+  read -r word 2>/dev/null < $run/activity
+  if [[ $title == Ready && -z $word ]]; then
+    say=ready
+  elif [[ $title == Ready && $word =~ ^(working|waiting|unanswered)$ ]]; then
+    still=$((still + 1)) # its hooks may be a moment behind
+    [[ $still -lt 3 ]] || { [[ $word == working ]] && say=error || say=ready; }
+  elif [[ -z $word ]]; then
+    still=$((still + 1))
+    [[ $still -lt 15 ]] || say=unanswered
+  else
+    still=0
+  fi
+  [[ -z $say ]] || { still=0; echo $say > $run/.new.start && mv $run/.new.start $run/activity; }
+}
+
 trap 'tmux kill-server 2>/dev/null; exit 0' TERM INT
 tmux -f /opt/agentctl/tmux.conf new-session -d -s main -x 200 -y 50 agent-run || exit 1
 echo "$(date -Is) started $AGENT_TYPE"
@@ -17,5 +40,6 @@ while :; do
     [[ $code =~ ^[0-9]+$ ]] || code=1
     exit "$code"
   fi
+  [[ $AGENT_TYPE != codex ]] || watch_codex
   sleep 1 & wait $!
 done

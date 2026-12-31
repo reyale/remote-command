@@ -115,7 +115,7 @@ func (d *Daemon) Job(name string) (api.Job, error) {
 // StartJob accepts a job and returns at once.
 func (d *Daemon) StartJob(name string, q api.JobRequest) (api.Job, error) {
 	var none api.Job
-	r, err := d.claudeOnly(name) // others do not report when they are done
+	r, err := d.signedIn(name)
 	if err != nil {
 		return none, err
 	}
@@ -329,31 +329,9 @@ func (d *Daemon) endJob(ctx context.Context, name string, j *job, event, problem
 	log.Printf("%s: job %s %s", d.label(name), state, problem)
 }
 
-const lastMessage = `
-import glob, json
-out = ""
-try:
-    s = open("/home/agent/.agentctl/session").read().strip()[:36]
-    for f in glob.glob("/home/agent/.claude/projects/*/" + glob.escape(s) + ".jsonl"):
-        for line in open(f, errors="replace"):
-            if '"assistant"' not in line:
-                continue
-            try:
-                d = json.loads(line)
-                if d["type"] != "assistant" or d.get("isSidechain"):
-                    continue
-                t = "\n".join(b["text"] for b in d["message"]["content"] if b["type"] == "text").strip()
-                out = t or out
-            except (ValueError, KeyError, TypeError):
-                pass
-except OSError:
-    pass
-print(json.dumps(out[:20000]))
-`
-
 // lastWords returns the last message of an agent's conversation, if it can.
 func (d *Daemon) lastWords(ctx context.Context, r record) string {
-	s, err := d.inVolume(ctx, r, false, lastMessage, "python3", "-I", "-")
+	s, err := d.inVolume(ctx, r, false, lastMessage, "python3", "-I", "-", r.Type)
 	var out string
 	if err == nil {
 		err = json.Unmarshal([]byte(s), &out)

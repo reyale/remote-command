@@ -1,0 +1,2 @@
+# Talking to other agents needs no approval. A command that does more still does.
+prefix_rule(pattern=["agent-msg"], decision="allow")

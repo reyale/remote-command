@@ -2,10 +2,47 @@
 # Starts the vendor CLI on its saved conversation. Runs inside tmux.
 state=~/.agentctl
 session=$(cat "$state/session" 2>/dev/null)
+fresh=
+[[ $session != new ]] || fresh=1
 [[ $session =~ ^[0-9a-fA-F-]{36}$ ]] || session=
 cd "$AGENT_DIR" || exit 1
 
 has() { compgen -G "$1" > /dev/null; }
+
+# resume FOLDER PATTERN is true if there is a conversation to go on with, and sets
+# session to it. Codex and agy choose the ID of a new one themselves, so until its
+# first message the saved ID is "new".
+resume() {
+  [[ -z $fresh ]] || return
+  [[ -n $session && -n $(find "$1" -name "${2/ID/$session}" -print -quit 2>/dev/null) ]] && return
+  session=$(find "$1" -name "${2/ID/*}" -printf '%T@ %f\n' 2>/dev/null | sort -n | tail -n 1 |
+    grep -oE '[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}')
+  [[ -n $session ]]
+}
+
+# trust_codex notes in Codex's settings that the owner trusted the folder at setup.
+trust_codex() {
+  python3 -I - "$AGENT_DIR" <<'EOF'
+import json, os, re, sys, tomllib
+path, folder = os.path.expanduser("~/.codex/config.toml"), sys.argv[1]
+text = open(path).read() if os.path.exists(path) else ""
+level = lambda t: tomllib.loads(t).get("projects", {}).get(folder, {}).get("trust_level")
+if level(text) != "trusted":
+    head = "[projects.%s]" % json.dumps(folder)
+    line = 'trust_level = "trusted"\n'
+    part = re.search(r"(?ms)^" + re.escape(head) + r"[ \t]*\n(.*?)(?=^\[|\Z)", text)
+    if part:
+        rest = re.sub(r"(?m)^trust_level\s*=.*\n?", "", part[1])
+        text = text[:part.start(1)] + line + rest + text[part.end(1):]
+    else:
+        text = text.rstrip() + "\n\n" + head + "\n" + line
+    if level(text) == "trusted":
+        os.umask(0o077)
+        with open(path + ".tmp", "w") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+EOF
+}
 
 case $AGENT_TYPE in
 claude)
@@ -31,11 +68,14 @@ claude)
   exec claude "${args[@]}"
   ;;
 codex)
-  # The history is private to this agent, so "last" is this agent's conversation.
-  if [[ -n $(find ~/.codex/sessions -name '*.jsonl' -print -quit 2>/dev/null) ]]; then
-    exec codex resume --last
+  # The managed settings keep the prompts on. Without them, a trusted folder would
+  # turn prompts off, so then Codex asks about the folder at every start instead.
+  [[ ! -e /etc/codex/requirements.toml ]] || trust_codex
+  args=(-C "$AGENT_DIR" -c 'tui.terminal_title=["status"]' -c check_for_update_on_startup=false)
+  if resume ~/.codex/sessions 'rollout-*-ID.jsonl'; then
+    exec codex resume "${args[@]}" "$session"
   fi
-  exec codex
+  exec codex "${args[@]}"
   ;;
 agy)
   args=()
@@ -45,7 +85,21 @@ agy)
     GEMINI_API_KEY=$(cat "$state/apikey") || exit 1
     export GEMINI_API_KEY
   fi
-  has "$HOME/.gemini/antigravity-cli/conversations/*.db" && args+=(--continue)
+  conf=~/.gemini/antigravity-cli/settings.json hooks=~/.gemini/config/hooks.json
+  mkdir -p ~/.gemini/config
+  [[ -s $hooks ]] || echo '{}' > "$hooks"
+  jq -s '.[0] * .[1]' "$hooks" /opt/agentctl/agy-hooks.json > "$hooks.tmp" && mv "$hooks.tmp" "$hooks"
+  # For this run only, over the owner's own settings. The owner trusted the folder at
+  # setup, and it may have moved since. The survey would take number keys as answers.
+  jq --arg d "$AGENT_DIR" '{
+    title: {type: "command", command: "/usr/local/bin/agent-activity-hook agy-title"},
+    showFeedbackSurvey: false,
+    trustedWorkspaces: ((.trustedWorkspaces // []) + [$d] | unique),
+    permissions: ((.permissions // {}) | .allow = ((.allow // []) + ["command(agent-msg)"] | unique))
+  }' "$conf" > "$state/agy-settings.json" && args+=(--settings "$state/agy-settings.json")
+  if resume ~/.gemini/antigravity-cli/conversations 'ID.db'; then
+    args+=(--conversation "$session")
+  fi
   exec agy "${args[@]}"
   ;;
 *)

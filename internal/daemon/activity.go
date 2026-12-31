@@ -29,9 +29,6 @@ func (d *Daemon) activityDir(name string) string {
 
 // activity returns one of the words above, or "" if it is not known.
 func (d *Daemon) activity(r record) string {
-	if r.Type != "claude" {
-		return ""
-	}
 	// The agent controls this folder: do not follow a link or wait on a pipe.
 	f, err := os.OpenFile(filepath.Join(d.activityDir(r.Name), "activity"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

@@ -61,7 +61,7 @@ func (d *Daemon) runMessages(ctx context.Context) {
 		case <-tick.C:
 		}
 		for _, r := range d.store.all() {
-			if !r.On || r.Moving || r.Removed || r.Type != "claude" {
+			if !r.On || r.Moving || r.Removed {
 				continue
 			}
 			if d.calls(r.Name) {
@@ -166,8 +166,6 @@ func (d *Daemon) addressBook(ctx context.Context, r record) string {
 				what = "this is you"
 			case !h.Self && h.Status != "online":
 				what = "its host is " + h.Status
-			case a.Type != "claude":
-				what = "cannot get messages"
 			}
 			fmt.Fprintf(&b, "%s\t%s agent\tfolder %s\t%s\n", at, a.Type, a.Dir[strings.LastIndex(a.Dir, "/")+1:], what)
 		}
@@ -295,7 +293,7 @@ func checkMail(m api.Message) error {
 
 // Deliver puts a message in an agent's mailbox. The agent must be on.
 func (d *Daemon) Deliver(ctx context.Context, name string, m api.Message) error {
-	r, err := d.claudeOnly(name)
+	r, err := d.signedIn(name)
 	if err != nil {
 		return err
 	}

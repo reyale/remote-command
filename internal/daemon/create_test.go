@@ -45,9 +45,6 @@ func TestCreateOnlyClonesOrdinaryRepos(t *testing.T) {
 			t.Errorf("%q: %v", repo, err)
 		}
 	}
-	if _, err := d.Create(t.Context(), "a", api.CreateRequest{Type: "agy", Repo: "https://example.com/x"}); err == nil {
-		t.Error("created an agy agent")
-	}
 	for _, repo := range []string{"git@github.com:me/x.git", "a.b@host:~/x"} {
 		if !scpRepo.MatchString(repo) {
 			t.Errorf("refused %q", repo)

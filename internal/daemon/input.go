@@ -13,7 +13,7 @@ const maxInput = 20000
 
 // inputKeys are the keys that can be pressed from the website, with tmux's names.
 var inputKeys = map[string]string{
-	"enter": "Enter", "escape": "Escape", "up": "Up", "down": "Down", "1": "1", "2": "2", "3": "3", "4": "4",
+	"enter": "Enter", "escape": "Escape", "up": "Up", "down": "Down", "left": "Left", "right": "Right", "1": "1", "2": "2", "3": "3", "4": "4",
 }
 
 // typed drops control characters, so that text cannot act as key presses.
@@ -90,8 +90,6 @@ func (d *Daemon) Input(ctx context.Context, name string, q api.InputRequest) (ap
 // idle says why an agent cannot be given work by a program now, if so.
 func idle(r record, word string) error {
 	switch {
-	case r.Type != "claude":
-		return badf("%s does not report what it is doing, so only a person can type to it", r.Name)
 	case word == "ready" || word == "done" || word == "error":
 		return nil
 	case word == "working":

@@ -112,8 +112,7 @@ To agentctl an agent is a command line program in a terminal, in a container. Mo
 to know no more than that. An agent's type only decides four things: how to start it, how to
 sign in, how to resume its conversation, and how it reports what it is doing.
 
-The last one is so far only built for Claude, through its hooks, and most of what follows from
-it is too:
+An API key is enough for all of it but the vendors' own phone apps, which need an account:
 
 | | Claude | Codex | agy |
 | --- | --- | --- | --- |
@@ -122,15 +121,21 @@ it is too:
 | Come back after a crash or reboot, and resume | yes | yes | yes |
 | Notify you when it keeps crashing | yes | yes | yes |
 | Use the vendor's phone app, with a vendor account | yes | not yet | yes |
-| Add it from the website | yes | yes | command line only |
-| Show what it is doing, and notify you when it is done or asks | yes | not yet | not yet |
-| One-off jobs | yes | not yet | not yet |
-| Messages between agents | yes | not yet | not yet |
-| Move to another node | yes | not yet | not yet |
-| Switch between conversations | yes | not yet | not yet |
+| Add it from the website | yes | yes | with an API key |
+| Show what it is doing, and notify you when it is done or asks | yes | yes | yes |
+| One-off jobs | yes | yes | yes |
+| Messages between agents | yes | yes | yes |
+| Move to another node | yes | yes | yes |
+| Switch between conversations | yes | yes | yes |
 
 "Not yet" means not built, not ruled out. A type is added in the scripts in
 `images/base` and the places in `internal/daemon` that check an agent's `Type`.
+
+They report through different doors. Claude has hooks for all of it. Codex has hooks too, which
+agentctl installs as managed settings, but none for a request that fails, so the daemon's
+script also reads its window title. agy has hooks and a script that it runs whenever its state
+changes. Before its first use, agy asks about its terms and about sharing your data with
+Google. Those are yours to answer, in `agentctl setup` or on the website's Screen.
 
 ### One place for changes
 
@@ -199,7 +204,6 @@ follows the third through `kubectl`.
 - **Activity.** The agent's hooks write one word, such as `working` or `done`, to
   `/run/agentctl/activity`. The daemon reads it once a second. Notifications, jobs, the
   colours on the website and the choice of when to announce a message all follow from it.
-  Codex and agy have no such hooks here, so only their containers' state is known.
 - **Scripts.** The daemon puts its own copy of these scripts into every container that it
   makes, so that they match its version without a new image.
 - **Typing.** Prompts from the website, jobs and message notices are typed into tmux, as
@@ -376,7 +380,9 @@ whether it can be tricked, but what it can reach when it is. Five rules follow f
 2. **An agent gets what its work needs, and nothing of yours besides.** It has its own login
    and its own clone of one repository. Your home folder, ssh keys and git credentials stay out.
 3. **You are the way out.** An agent commits, and you review and push. agentctl never
-   turns off an agent's own approval prompts, and it starts Claude in the mode that asks.
+   turns off an agent's own approval prompts, and it starts each in the mode that asks. For
+   Codex that is a managed setting, which neither the agent nor a repository can change.
+   The one command it allows without asking is `agent-msg`, for messages between agents.
 4. **Each way in can do only what it is for.** A cron job's token can start work but not
    delete an agent. The website can do more, but not share your folders.
 5. **Say what is not protected.** The gaps are listed below, so that you can decide.
@@ -471,7 +477,11 @@ How each kind of agent can sign in:
 | Sign-in | Claude | Codex | agy |
 | --- | --- | --- | --- |
 | Vendor account, with remote control | yes | not built yet | yes |
-| API key, terminal only | yes | yes | yes |
+| API key, no remote control | yes | yes | yes |
+
+A new agy agent that you add on the website shows "waiting for you" until you have answered
+its first questions: open Screen and use the keys below it (Enter for the colours, then ↓ and
+→ to reach Done). It takes no messages before that.
 
 To take an agent's work, add its clone as a remote once, then fetch and review:
 
@@ -608,7 +618,7 @@ The website has a **Move** button for the same.
   both on: they share a login.
 - If there is an old copy where it goes, you are told what that has that the agent lacks,
   and can have it replaced.
-- This works for agents with a clone of their own, and [so far only for Claude](#what-works-with-which-agent). An agent that shares one of
+- This works for agents with a clone of their own. An agent that shares one of
   your folders (`--dir`) stays where it is.
 
 ## Website
@@ -635,11 +645,11 @@ agent's terminal and lets you type into it and answer its prompts, so whoever ha
 the password can tell your agents what to do. Images shows what is built on each host,
 with the recipes, and can start a build.
 
-It can also add Claude and Codex agents and sign them in. It only clones: a git
+It can also add agents and sign them in. It only clones: a git
 repository from the host's home folder, or one at an `https://` or `git@` address,
 with that host's own git access. Remove deletes an agent for good, with its login,
 conversations and clone, after showing what work exists nowhere else. Sharing a folder,
-writing a recipe and adding agy agents need the command line, and so does `agentctl
+writing a recipe and signing agy in with an account need the command line, and so does `agentctl
 remove NAME`, which keeps the data.
 
 The site is HTTPS on port 7443 and refuses connections from public addresses.
@@ -671,7 +681,7 @@ agentctl job blog "Update the dependencies, run the tests and commit"
 agentctl job blog                # how it goes, then the agent's last message
 ```
 
-This turns an agent on ([so far only Claude](#what-works-with-which-agent)), has it do one thing, and turns it off again. `--new` does it
+This turns an agent on, has it do one thing, and turns it off again. `--new` does it
 in a fresh conversation, and `--wait` waits and prints the agent's last message, with an
 error code if it failed. An agent that was on already stays on.
 
@@ -684,8 +694,7 @@ error code if it failed. An agent that was on already stays on.
 
 ## Messages between agents
 
-Agents can find and message each other, on any node
-([so far only Claude](#what-works-with-which-agent)). They are
+Agents can find and message each other, on any node. They are
 told how when they start, so you can just say "ask the shop agent which port it uses".
 Inside an agent:
 

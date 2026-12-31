@@ -334,9 +334,6 @@ func TestIdle(t *testing.T) {
 			t.Errorf("%q: %v", word, err)
 		}
 	}
-	if idle(record{Name: "a", Type: "codex"}, "ready") == nil {
-		t.Error("codex reports nothing")
-	}
 }
 
 func TestWork(t *testing.T) {

@@ -46,7 +46,7 @@ func TestMoveRefusals(t *testing.T) {
 		r            record
 		target, want string
 	}{
-		{record{Type: "codex", Auth: "apikey"}, two, "only works for Claude"},
+		{record{Type: "codex"}, two, "needs setup"},
 		{record{Type: "claude"}, two, "needs setup"},
 		{record{Type: "claude", Auth: "apikey", Shared: true, Dir: "/x"}, two, "your own folder"},
 		{record{Type: "claude", Auth: "apikey"}, "nowhere", "no such"},
@@ -72,7 +72,7 @@ func TestMoveRefusals(t *testing.T) {
 		}
 	}
 	// What arrives is checked by the receiver too.
-	for _, m := range []luggage{{Type: "codex", Auth: "apikey", Image: "base"}, {Type: "claude", Auth: "", Image: "base"}, {Type: "claude", Auth: "apikey", Image: "no-such-image-here"}, {Type: "claude", Auth: "apikey", Image: "base", Work: amount{1, 1 << 60}}} {
+	for _, m := range []luggage{{Type: "other", Auth: "apikey", Image: "base"}, {Type: "claude", Auth: "", Image: "base"}, {Type: "claude", Auth: "apikey", Image: "no-such-image-here"}, {Type: "claude", Auth: "apikey", Image: "base", Work: amount{1, 1 << 60}}} {
 		if _, err := b.arrival(t.Context(), "new", m); err == nil {
 			t.Errorf("accepted %+v", m)
 		}

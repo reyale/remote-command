@@ -64,7 +64,6 @@ function note(a) {
   if (a.note && a.live) return a.note;
   if (a.job && a.live) return a.job === "waiting for you" ? "Its job needs an answer from you to go on." : "It is doing a job. See Job.";
   if (a.building && a.live) return "A newer image is being built for it.";
-  if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.nodeName} with: agentctl setup ${a.name}`;
   return "";
 }
 
@@ -209,15 +208,13 @@ function renderAgents(list, agents) {
     el.querySelector(".note").classList.toggle("error", problems.has(a.key));
     const unsigned = a.state === "needs setup";
     set(".power", unsigned ? "Sign in" : up ? "Turn off" : "Turn on");
-    el.querySelector(".power").disabled = !a.live || !!doing || (unsigned ? a.type === "agy" : !a.auth);
+    el.querySelector(".power").disabled = !a.live || !!doing || (!unsigned && !a.auth);
     el.querySelector(".restart").disabled = !a.live || !!doing || !a.on;
     el.querySelector(".limits").disabled = !a.live || !!doing || !a.memory_mb;
-    el.querySelector(".talks").hidden = a.type !== "claude";
     el.querySelector(".talks").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".logs").disabled = !a.live || !a.auth || a.state === "moving";
-    el.querySelector(".job").hidden = a.type !== "claude";
     el.querySelector(".job").disabled = !a.live || !!doing || !a.auth || a.state === "moving";
-    el.querySelector(".move").hidden = a.type !== "claude" || !elsewhere(a).length;
+    el.querySelector(".move").hidden = !elsewhere(a).length;
     el.querySelector(".remove").disabled = !a.live || !!doing;
     el.querySelector(".move").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".grip").hidden = !draggable(el);

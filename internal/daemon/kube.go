@@ -321,7 +321,7 @@ func (c *cluster) podSpec(r record, id string, cmd ...string) object {
 		{"name": "activity", "mountPath": "/run/agentctl"},
 	}
 	for _, f := range scriptFiles {
-		mounts = append(mounts, object{"name": "scripts", "mountPath": "/" + f.dir + f.name, "subPath": f.name, "readOnly": true})
+		mounts = append(mounts, object{"name": "scripts", "mountPath": "/" + f.path, "subPath": f.name, "readOnly": true})
 	}
 	env := []object{}
 	for _, e := range [][2]string{{"HOME", "/home/agent"}, {"AGENT_NAME", r.Name}, {"AGENT_TYPE", r.Type}, {"AGENT_DIR", r.Dir}, {"AGENT_AUTH", r.Auth}} {
@@ -573,9 +573,6 @@ const readActivity = `echo "$(head -c 32 /run/agentctl/activity 2>/dev/null | tr
 const watchAgent = `while echo "$(head -c 32 /run/agentctl/activity 2>/dev/null | tr -d "\\0")|$(ls /run/agentctl/out 2>/dev/null | head -c 1)"; do sleep 1; done`
 
 func (c *cluster) activity(ctx context.Context, r record) string {
-	if r.Type != "claude" {
-		return ""
-	}
 	s, err := c.exec(ctx, r.Name, "", "sh", "-c", readActivity)
 	if w := strings.TrimSpace(s); err == nil && activities[w] != "" {
 		return w
@@ -856,9 +853,9 @@ func (c *cluster) run(ctx context.Context) {
 			live := c.live
 			c.mu.Unlock()
 			for name := range live {
-				r, err := c.d.agent(name)
+				_, err := c.d.agent(name)
 				mu.Lock()
-				if err == nil && r.Type == "claude" && !following[name] {
+				if err == nil && !following[name] {
 					following[name] = true
 					all.Go(func() {
 						c.follow(ctx, name)

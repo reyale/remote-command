@@ -22,10 +22,19 @@ import (
 	"github.com/reyale/remote-command/internal/api"
 )
 
-const testImage = "agentctl/test:latest"
+const (
+	testImage = "agentctl/test:latest"
+	llmImage  = "agentctl/test-llm:latest" // the real CLIs, with agy using a scripted API
+)
 
 func TestMain(m *testing.M) {
 	if out, err := exec.Command("docker", "build", "-q", "-t", testImage, "testdata").CombinedOutput(); err != nil {
+		fmt.Printf("building the test image: %v\n%s", err, out)
+		os.Exit(1)
+	}
+	p := exec.Command("docker", "build", "-q", "-t", llmImage, "-")
+	p.Stdin = strings.NewReader("FROM " + DefaultImage + "\nENV GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:9000\n")
+	if out, err := p.CombinedOutput(); err != nil {
 		fmt.Printf("building the test image: %v\n%s", err, out)
 		os.Exit(1)
 	}
@@ -495,16 +504,9 @@ func TestContainersGetTheDaemonsScripts(t *testing.T) {
 	if got := sh(t, "docker", "exec", c, "stat", "-c", "%U %a", "/usr/local/bin/agent-run", "/opt/agentctl/claude-settings.json"); got != "root 755\nroot 644" {
 		t.Errorf("owner and mode: %s", got)
 	}
-}
-
-func TestConversationsAreClaudeOnly(t *testing.T) {
-	t.Parallel()
-	d, _ := live(t, "codex", api.AuthAPIKey)
-	if _, err := d.Sessions(t.Context(), "a"); err == nil {
-		t.Error("listed")
-	}
-	if _, err := d.Switch(t.Context(), "a", ""); err == nil {
-		t.Error("switched")
+	// Codex's prompts depend on this one.
+	if got := sh(t, "docker", "exec", c, "stat", "-c", "%U %a", "/etc/codex", "/etc/codex/requirements.toml"); got != "root 755\nroot 644" {
+		t.Errorf("Codex's managed settings: %s", got)
 	}
 }
 
@@ -746,7 +748,7 @@ func signInState(t *testing.T, d *Daemon) api.SignInStatus {
 
 func TestSignInFromTheWebsite(t *testing.T) {
 	t.Parallel()
-	for _, x := range [][2]string{{"claude", api.AuthAccount}, {"claude", api.AuthAPIKey}, {"codex", api.AuthAPIKey}} {
+	for _, x := range [][2]string{{"claude", api.AuthAccount}, {"claude", api.AuthAPIKey}, {"codex", api.AuthAPIKey}, {"agy", api.AuthAPIKey}} {
 		t.Run(x[0]+" "+x[1], func(t *testing.T) {
 			t.Parallel()
 			d, c := created(t, x[0], testImage)

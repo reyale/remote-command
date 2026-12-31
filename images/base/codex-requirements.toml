@@ -1,0 +1,45 @@
+# Codex's managed settings, which the agent cannot change. Only the strict mode is
+# allowed, so that commands need the owner's approval even in a trusted folder, and
+# whatever the repository's own settings say.
+allowed_approval_policies = ["untrusted"]
+
+[features]
+hooks = true
+
+[hooks]
+managed_dir = "/usr/local/bin"
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.UserPromptSubmit]]
+[[hooks.UserPromptSubmit.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.PostToolUse]]
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.PermissionRequest]]
+[[hooks.PermissionRequest.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"
+
+[[hooks.Interrupt]]
+[[hooks.Interrupt.hooks]]
+type = "command"
+command = "/usr/local/bin/agent-activity-hook codex"

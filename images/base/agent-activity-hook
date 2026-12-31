@@ -1,20 +1,21 @@
 #!/bin/bash
-# Claude hook: tells the daemon what the agent is doing, through a file in a
-# folder they share. Prints nothing, because stdout could become context.
+# Hook of the vendor CLIs: tells the daemon what the agent is doing, through a file
+# in a folder they share. Claude calls it without a word, Codex with "codex", and agy
+# with "agy" for its hooks and "agy-title" for its state. What it prints can become
+# context, so that is nothing but what is meant to.
+cli=${1:-claude}
 dir=/run/agentctl
-[[ -d $dir ]] || exit 0
-IFS=$'\t' read -r event source note tool subagents < <(jq -r '[.hook_event_name // "-",
-  .source // "-", .notification_type // "-", .tool_name // "-",
-  ([.background_tasks[]? | select(.type == "subagent")] | length)] | @tsv' 2>/dev/null)
+[[ -d $dir ]] || { [[ $cli != agy ]] || echo '{}'; exit 0; }
 
 now() { local s; read -r s 2>/dev/null < "$dir/activity"; printf '%s' "$s"; }
 put() { [[ $(now) == "$1" ]] || { printf '%s\n' "$1" > "$dir/.new.$BASHPID" && mv "$dir/.new.$BASHPID" "$dir/activity"; }; }
+since() { stat -c %y "$dir/activity" 2>/dev/null; }
 
-# Claude says nothing when a prompt is approved, only when the command ends,
-# which may be much later. So look for the command: a new process of Claude's.
+# Claude and Codex say nothing when a prompt is approved, only when the command
+# ends, which may be much later. So look for the command: a new process of theirs.
 await_approval() {
   local pid=$PPID before new last=
-  while [[ $pid -gt 1 && $(ps -o comm= -p "$pid") != claude ]]; do pid=$(ps -o ppid= -p "$pid" | tr -d ' '); done
+  while [[ $pid -gt 1 && $(ps -o comm= -p "$pid") != "$cli" ]]; do pid=$(ps -o ppid= -p "$pid" | tr -d ' '); done
   [[ $pid -gt 1 ]] || return
   before=" $(pgrep -P "$pid" | tr '\n' ' ')"
   (
@@ -31,25 +32,145 @@ await_approval() {
   disown
 }
 
-case $event in
-SessionStart) [[ $source == compact ]] || put ready ;;
-UserPromptSubmit)
-  # A message sent while a prompt is open only waits in line behind it.
-  case $(now) in waiting | unanswered) ;; *) put working ;; esac
-  ;;
-PreToolUse | PostToolUse | PostToolUseFailure) put working ;;
-PermissionRequest)
+# asks notes a prompt. Claude itself tells when it was left alone for some seconds;
+# for the others that is timed here.
+asks() {
+  local from
+  case $(now) in waiting | unanswered) return ;; esac
   put waiting
-  [[ $tool != Bash ]] || await_approval
-  ;;
-Notification)
-  case $note in
-  permission_prompt | elicitation_dialog | elicitation_url_dialog) put unanswered ;;
-  elicitation_response | elicitation_complete) put working ;;
+  from=$(since)
+  (sleep 6; [[ $(since) == "$from" ]] && put unanswered) < /dev/null > /dev/null 2>&1 &
+  disown
+}
+
+# remember which conversation is current, so that a restart resumes it.
+remember() {
+  local file=~/.agentctl/session was
+  [[ $1 =~ ^[0-9a-f-]{36}$ ]] || return
+  read -r was 2>/dev/null < "$file"
+  [[ $was == "$1" ]] || { mkdir -p ~/.agentctl; printf '%s\n' "$1" > "$file.tmp" && mv "$file.tmp" "$file"; }
+}
+
+# untold is true, once, if a conversation has not had the current guide to messages.
+untold() {
+  local file=~/.agentctl/told/$1 sum was
+  sum=$(agent-msg guide | cksum)
+  read -r was 2>/dev/null < "$file"
+  [[ $was != "$sum" ]] && mkdir -p ~/.agentctl/told && printf '%s\n' "$sum" > "$file"
+}
+
+claude() {
+  local event source note tool subagents
+  IFS=$'\t' read -r event source note tool subagents < <(jq -r '[.hook_event_name // "-",
+    .source // "-", .notification_type // "-", .tool_name // "-",
+    ([.background_tasks[]? | select(.type == "subagent")] | length)] | @tsv' 2>/dev/null)
+  case $event in
+  SessionStart) [[ $source == compact ]] || put ready ;;
+  UserPromptSubmit)
+    # A message sent while a prompt is open only waits in line behind it.
+    case $(now) in waiting | unanswered) ;; *) put working ;; esac
+    ;;
+  PreToolUse | PostToolUse | PostToolUseFailure) put working ;;
+  PermissionRequest)
+    put waiting
+    [[ $tool != Bash ]] || await_approval
+    ;;
+  Notification)
+    case $note in
+    permission_prompt | elicitation_dialog | elicitation_url_dialog) put unanswered ;;
+    elicitation_response | elicitation_complete) put working ;;
+    esac
+    ;;
+  Stop) if [[ $subagents -gt 0 ]]; then put working; else put done; fi ;;
+  StopFailure) put error ;;
+  Interrupt) put ready ;;
   esac
-  ;;
-Stop) if [[ $subagents -gt 0 ]]; then put working; else put done; fi ;;
-StopFailure) put error ;;
-Interrupt) put ready ;;
+}
+
+codex() {
+  local event source tool id file
+  IFS=$'\t' read -r event source tool id file < <(jq -r '[.hook_event_name // "-", .source // "-",
+    .tool_name // "-", .session_id // "-", .transcript_path // "-"] | @tsv' 2>/dev/null)
+  # It also has hidden conversations of its own, such as to find a title. Those have
+  # no file, and their end is not the end of the work.
+  [[ -n $file && $file != - ]] || return
+  case $event in
+  SessionStart) # comes with the first message, not before
+    remember "$id"
+    if untold "$id" || [[ $source != resume ]]; then agent-msg guide; fi
+    ;;
+  UserPromptSubmit)
+    remember "$id"
+    case $(now) in waiting | unanswered) ;; *) put working ;; esac
+    ;;
+  PreToolUse | PostToolUse) put working ;;
+  PermissionRequest)
+    asks
+    [[ $tool != Bash ]] || await_approval
+    ;;
+  Stop) put done ;;
+  Interrupt) put ready ;;
+  esac
+}
+
+agy() {
+  local event id root tool reason idle subagents=0 out='{}'
+  IFS=$'\t' read -r event id root tool reason idle < <(jq -r '[.hookEventName // "-", .conversationId // "-",
+    .rootConversationId // .conversationId // "-", .toolCall.name // "-", .terminationReason // "-",
+    .fullyIdle // false] | @tsv' 2>/dev/null)
+  if [[ $id == "$root" ]]; then # not a subagent
+    case $event in
+    PreInvocation)
+      remember "$id"
+      put working
+      ! untold "$id" || out=$(jq -n --arg t "$(agent-msg guide)" '{injectSteps: [{systemMessage: {systemMessage: $t}}]}')
+      ;;
+    PreToolUse) if [[ $tool == ask_question ]]; then asks; else put working; fi ;;
+    PostToolUse) put working ;;
+    Stop)
+      read -r _ _ subagents 2>/dev/null < "$dir/.agy"
+      case $reason in
+      ERROR) put error ;;
+      USER_CANCELED) put ready ;;
+      *) if [[ $idle == false && $subagents -gt 0 ]]; then put working; else put done; fi ;;
+      esac
+      ;;
+    esac
+  fi
+  printf '%s\n' "$out"
+}
+
+# agy runs this whenever its state changes, up to three times a second. It knows what
+# the hooks do not: open prompts, cancelled work, and questions before the first use.
+agy_title() {
+  local state prompt subagents was asked from
+  IFS=$'\t' read -r state prompt subagents < <(jq -r '[.agent_state // "-", .tool_confirmation_pending // false,
+    ([.subagents[]? | select(.status == "running")] | length)] | @tsv' 2>/dev/null)
+  [[ -n $state ]] || return
+  read -r was asked _ 2>/dev/null < "$dir/.agy"
+  printf '%s %s %s\n' "$state" "$prompt" "$subagents" > "$dir/.agy.$BASHPID" && mv "$dir/.agy.$BASHPID" "$dir/.agy"
+  still() { local s; read -r s _ < "$dir/.agy"; [[ $s == "$state" && $(since) == "$from" ]]; }
+  from=$(since)
+  if [[ $prompt == true ]]; then
+    asks
+  elif [[ $asked == true && $state != idle ]]; then
+    case $(now) in waiting | unanswered) put working ;; esac
+  elif [[ $state == idle && -z $(now) ]]; then
+    put ready
+  elif [[ $state == idle ]]; then
+    # Work that ends is told by a hook, if a little later. Else it was cancelled.
+    (sleep 1; still && case $(now) in working | waiting | unanswered) put ready ;; esac) < /dev/null > /dev/null 2>&1 &
+    disown
+  elif [[ $state == authenticating || $state == initializing ]] && [[ $state != "$was" && -z $from ]]; then
+    (sleep 10; still && put unanswered) < /dev/null > /dev/null 2>&1 &
+    disown
+  fi
+}
+
+case $cli in
+claude) claude ;;
+codex) codex ;;
+agy) agy ;;
+agy-title) agy_title ;;
 esac
 exit 0

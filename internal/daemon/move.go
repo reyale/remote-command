@@ -223,7 +223,7 @@ func answer(code int, b []byte, v any) error {
 // owner has not agreed to replace.
 func (d *Daemon) Move(ctx context.Context, name string, q api.MoveRequest) (api.MoveReply, error) {
 	var none api.MoveReply
-	r, err := d.claudeOnly(name) // others keep their conversations by folder, which is not solved yet
+	r, err := d.signedIn(name)
 	if err != nil {
 		return none, err
 	}
@@ -567,7 +567,7 @@ func (t *tarTail) whole() bool { return t.size%512 == 0 && t.zeros >= 1024 }
 // arrival turns luggage into an agent of this host or cluster.
 func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, error) {
 	r := record{Name: name, Type: m.Type, Auth: m.Auth, Source: m.Source, MemoryMB: m.MemoryMB, CPUs: m.CPUs}
-	if !nameRE.MatchString(name) || m.Type != "claude" || m.Auth != api.AuthAccount && m.Auth != api.AuthAPIKey {
+	if !nameRE.MatchString(name) || !slices.Contains(statusTypes, m.Type) || m.Auth != api.AuthAccount && m.Auth != api.AuthAPIKey {
 		return r, badf("that is not an agent that can be moved")
 	}
 	old, known := d.store.get(name)
@@ -833,10 +833,11 @@ for n in os.listdir(new):
 delete(new)
 `
 
-// rehome tells Claude that its folder has moved: it keeps conversations and the
-// owner's trust under the folder's path.
+// rehome tells the CLIs that the agent's folder has moved. Claude keeps conversations
+// and the owner's trust under the folder's path. agy notes the folder in each
+// conversation, and would run commands there. Codex is told by agent-run.
 const rehome = `
-import json, os, re, sys
+import glob, json, os, re, sqlite3, sys
 old, new = sys.argv[1:]
 if old == new:
     sys.exit()
@@ -858,6 +859,57 @@ if os.path.isfile(path):
         with open(path + ".tmp", "w") as f:
             json.dump(d, f, indent=2)
         os.replace(path + ".tmp", path)
+
+was, now = b"file://" + old.encode(), b"file://" + new.encode()
+def number(b, i):
+    n = shift = 0
+    while True:
+        n |= (b[i] & 127) << shift
+        shift, i = shift + 7, i + 1
+        if b[i - 1] < 128:
+            return n, i
+def packed(n):
+    out = b""
+    while n > 127:
+        out, n = out + bytes([n & 127 | 128]), n >> 7
+    return out + bytes([n])
+def moved(b):
+    """A protobuf message with the folder replaced, or b itself if it is not one."""
+    out, i = b"", 0
+    try:
+        while i < len(b):
+            tag, j = number(b, i)
+            kind = tag & 7
+            if kind == 2:
+                n, k = number(b, j)
+                i, v = k + n, b[k:k + n]
+                if len(v) != n:
+                    return b
+                if v == was or v.startswith(was + b"/"):
+                    v = now + v[len(was):]
+                elif was in v:
+                    v = moved(v)
+                out += packed(tag) + packed(len(v)) + v
+                continue
+            if kind == 0:
+                _, j = number(b, j)
+            elif kind in (1, 5):
+                j += 8 if kind == 1 else 4
+            else:
+                return b
+            out, i = out + b[i:j], j
+        return out if i == len(b) else b
+    except IndexError:
+        return b
+for f in glob.glob("/home/agent/.gemini/antigravity-cli/conversations/*.db"):
+    db = sqlite3.connect(f)
+    for id, data in db.execute("select id, data from trajectory_metadata_blob").fetchall():
+        to = moved(data)
+        if to == data and was in data:
+            sys.exit("agy keeps its folder in a way that agentctl does not know")
+        db.execute("update trajectory_metadata_blob set data = ? where id = ?", (to, id))
+    db.commit()
+    db.close()
 `
 
 // ---- What the engines do for it

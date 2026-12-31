@@ -70,9 +70,6 @@ var scpRepo = regexp.MustCompile(`^[A-Za-z0-9_][\w.-]*@[A-Za-z0-9][\w.-]*:[^\s:-
 // it only clones, and only a listed repository or one at an ordinary address, so
 // that the website's password does not open other folders on this host.
 func (d *Daemon) Create(ctx context.Context, name string, q api.CreateRequest) (api.Agent, error) {
-	if q.Type == "agy" {
-		return api.Agent{}, badf("agy asks questions while signing in, so add it with: agentctl add")
-	}
 	if _, ok := d.recipes.get(q.Image); !ok && q.Image != "" && q.Image != "base" {
 		return api.Agent{}, badf("no image called %q", q.Image)
 	}
@@ -137,8 +134,8 @@ func (d *Daemon) SignIn(ctx context.Context, name string, q api.SignInRequest) e
 	if err != nil {
 		return err
 	}
-	if r.Type == "agy" {
-		return badf("agy asks questions while signing in; run: agentctl setup %s", name)
+	if r.Type == "agy" && q.Auth == api.AuthAccount {
+		return badf("signing agy in with an account needs a terminal; run: agentctl setup %s", name)
 	}
 	if _, err := d.setupCheck(ctx, name, q.Auth); err != nil {
 		return err
