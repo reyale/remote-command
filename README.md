@@ -180,7 +180,7 @@ agentctl web off
 It has three pages. Notifications lists what your agents finished, asked or ran into,
 with a link to each agent, and chooses what is sent to your phone. Tapping a message
 on the phone opens the agent too. Health shows how busy each host and cluster is and
-which agents use the most.
+which agents use the most; tap one to see just its agents.
 
 Agents lists the agents and can turn them on or off, restart them, change their
 limits or image, and switch between a Claude agent's conversations. Screen shows an

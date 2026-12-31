@@ -209,15 +209,19 @@ function renderAgents(list, agents) {
 }
 
 // The pages are #agents, #notifications and #health. #agent/WHERE/NAME opens one
-// agent; notifications on the phone lead there too.
+// agent; notifications on the phone lead there too. #host/WHERE shows the agents of
+// one host or cluster.
 const pages = ["agents", "notifications", "health"];
 let page = "";
 let wanted = null; // the agent to open, once the agents are known
+let only = null; // the host whose agents are shown, null for all
+let unfold = false; // open that host, once it is known
 const agentLink = (target, name) => `#agent/${encodeURIComponent(target)}/${encodeURIComponent(name)}`;
 
 function route() {
   const [kind, ...rest] = location.hash.slice(1).split("/");
   $("missing").hidden = true;
+  only = null;
   if (kind === "agent" && rest.length === 2) {
     try {
       wanted = { target: decodeURIComponent(rest[0]), name: decodeURIComponent(rest[1]) };
@@ -226,6 +230,12 @@ function route() {
     history.replaceState(null, "", "#agents"); // so that a reload does not jump again, and the link works twice
   } else {
     page = pages.includes(kind) ? kind : "agents";
+    if (kind === "host" && rest.length === 1) {
+      try {
+        only = decodeURIComponent(rest[0]);
+        unfold = true;
+      } catch {} // not one of our links
+    }
     window.scrollTo(0, 0);
   }
 }
@@ -237,6 +247,21 @@ window.onhashchange = () => {
 route();
 
 function showPage() {
+  let found = false;
+  for (const h of places) {
+    const g = groups.get(h.id);
+    const it = (h.target || h.id) === only;
+    g.hidden = only !== null && !it;
+    if (!it) continue;
+    found = true;
+    if (unfold && !open.has(`host ${h.id}`)) g.querySelector(":scope > .fold .toggle").click();
+    unfold = false;
+  }
+  $("only").hidden = only === null;
+  if (only !== null && places.length) {
+    $("missing").textContent = "That host or cluster is not there any more.";
+    $("missing").hidden = found;
+  }
   for (const p of pages) {
     $(`page-${p}`).hidden = p !== page;
     const a = document.querySelector(`nav a[href="#${p}"]`);
@@ -435,7 +460,9 @@ function renderHealth(hosts, all) {
     const live = isLive(h);
     const problems = wrong(h);
     const m = live && h.metrics;
-    el.querySelector("h3").textContent = h.name;
+    const link = el.querySelector("h3 a");
+    if (link.textContent !== h.name) link.textContent = h.name;
+    link.href = `#host/${encodeURIComponent(h.target || h.id)}`;
     el.querySelector(".state").className = `state ${problems.length ? "bad" : live ? "good" : ""}`;
     el.querySelector(".state span").textContent = problems.length ? "needs attention" : live ? "healthy" : h.status;
     el.querySelector(".wrong").textContent = problems.join(" · ");
