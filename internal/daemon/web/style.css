@@ -131,7 +131,7 @@ nav #unwell { background: var(--bad); color: var(--bg); }
 @media (min-width: 560px) { nav { gap: 20px; } nav a { flex: none; } }
 #groups > .group:first-child { border-top: 0; padding-top: 0; }
 #missing { margin-bottom: 16px; color: var(--warn); }
-.agent { scroll-margin-top: 64px; }
+.agent, .group { scroll-margin-top: 64px; }
 .agent.found { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .agent.found .toggle:focus-visible::after { outline: none; }
 #page-notifications section + section, #page-health section { margin-top: 32px; }
@@ -174,7 +174,6 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 #job textarea { width: 100%; }
 #job .check { margin: 12px 0 0; }
 #job .hint { margin-top: 10px; }
-#only { margin-bottom: 16px; }
 .place { position: relative; }
 .place:hover { border-color: var(--soft); }
 .place h3 a { color: inherit; text-decoration: none; }

@@ -211,19 +211,17 @@ function renderAgents(list, agents) {
 }
 
 // The pages are #agents, #notifications and #health. #agent/WHERE/NAME opens one
-// agent; notifications on the phone lead there too. #host/WHERE shows the agents of
-// one host or cluster.
+// agent; notifications on the phone lead there too. #host/WHERE opens one host
+// or cluster and closes the others.
 const pages = ["health", "agents", "notifications"]; // the first is shown by default
 let page = "";
 let wanted = null; // the agent to open, once the agents are known
-let only = null; // the host whose agents are shown, null for all
-let unfold = false; // open that host, once it is known
+let wantedHost = null; // the host to open, the same
 const agentLink = (target, name) => `#agent/${encodeURIComponent(target)}/${encodeURIComponent(name)}`;
 
 function route() {
   const [kind, ...rest] = location.hash.slice(1).split("/");
   $("missing").hidden = true;
-  only = null;
   if (kind === "agent" && rest.length === 2) {
     try {
       wanted = { target: decodeURIComponent(rest[0]), name: decodeURIComponent(rest[1]) };
@@ -235,9 +233,9 @@ function route() {
     if (kind === "host" && rest.length === 1) {
       page = "agents";
       try {
-        only = decodeURIComponent(rest[0]);
-        unfold = true;
+        wantedHost = decodeURIComponent(rest[0]);
       } catch {} // not one of our links
+      history.replaceState(null, "", "#agents");
     }
     window.scrollTo(0, 0);
   }
@@ -250,21 +248,6 @@ window.onhashchange = () => {
 route();
 
 function showPage() {
-  let found = false;
-  for (const h of places) {
-    const g = groups.get(h.id);
-    const it = (h.target || h.id) === only;
-    g.hidden = only !== null && !it;
-    if (!it) continue;
-    found = true;
-    if (unfold && !open.has(`host ${h.id}`)) g.querySelector(":scope > .fold .toggle").click();
-    unfold = false;
-  }
-  $("only").hidden = only === null;
-  if (only !== null && places.length) {
-    $("missing").textContent = "That host or cluster is not there any more.";
-    $("missing").hidden = found;
-  }
   for (const p of pages) {
     $(`page-${p}`).hidden = p !== page;
     const a = document.querySelector(`nav a[href="#${p}"]`);
@@ -275,6 +258,20 @@ function showPage() {
 
 // arrive opens the wanted agent. If it has moved, that is the one of its name.
 function arrive(all) {
+  if (wantedHost !== null) {
+    const h = places.find((h) => (h.target || h.id) === wantedHost);
+    wantedHost = null;
+    if (h) {
+      for (const x of places) {
+        if (open.has(`host ${x.id}`) !== (x === h)) groups.get(x.id).querySelector(":scope > .fold .toggle").click();
+      }
+      showPage();
+      requestAnimationFrame(() => groups.get(h.id).scrollIntoView({ block: "nearest" }));
+    } else {
+      $("missing").textContent = "That host or cluster is not there any more.";
+      $("missing").hidden = false;
+    }
+  }
   if (!wanted) return;
   const { target, name } = wanted;
   wanted = null;
@@ -921,7 +918,7 @@ function openMove(a, target) {
 // An agent can be dragged to another host: by its header with a mouse, by its grip
 // with a finger, so that the page still scrolls. Browsers have no drag and drop of
 // their own for touch. Dropping it only opens the dialog.
-const draggable = (card) => only === null && !card.querySelector(".move").hidden && !card.querySelector(".move").disabled;
+const draggable = (card) => !card.querySelector(".move").hidden && !card.querySelector(".move").disabled;
 let drag = null;
 
 $("groups").addEventListener("pointerdown", (e) => {
