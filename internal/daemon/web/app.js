@@ -213,7 +213,7 @@ function renderAgents(list, agents) {
 // The pages are #agents, #notifications and #health. #agent/WHERE/NAME opens one
 // agent; notifications on the phone lead there too. #host/WHERE shows the agents of
 // one host or cluster.
-const pages = ["agents", "notifications", "health"];
+const pages = ["health", "agents", "notifications"]; // the first is shown by default
 let page = "";
 let wanted = null; // the agent to open, once the agents are known
 let only = null; // the host whose agents are shown, null for all
@@ -231,8 +231,9 @@ function route() {
     page = "agents";
     history.replaceState(null, "", "#agents"); // so that a reload does not jump again, and the link works twice
   } else {
-    page = pages.includes(kind) ? kind : "agents";
+    page = pages.includes(kind) ? kind : pages[0];
     if (kind === "host" && rest.length === 1) {
+      page = "agents";
       try {
         only = decodeURIComponent(rest[0]);
         unfold = true;
@@ -407,6 +408,93 @@ $("events-more").onclick = () => {
   renderEvents();
 };
 
+// Moves, jobs and image builds that are under way, and for a while how they ended.
+let workBusy = false;
+let work = [];
+const workID = (w) => `${w.kind} ${w.target} ${w.name} ${w.started}`;
+const cleared = new Set(JSON.parse(localStorage.getItem("cleared") || "[]"));
+
+async function loadWork() {
+  if (workBusy) return;
+  workBusy = true;
+  const hosts = places.filter((h) => h.kind !== "k8s" && (h.self || h.status === "online"));
+  const lists = await Promise.all(hosts.map((h) => call("GET", hostPath(h.id, "work")).catch(() => [])));
+  workBusy = false;
+  work = lists.flat();
+  renderWork();
+}
+
+function renderWork() {
+  const active = work.filter((w) => !w.ended);
+  const shown = [...active, ...work.filter((w) => w.ended && !cleared.has(workID(w)))];
+  $("ongoing").hidden = !active.length;
+  $("ongoing").textContent = active.length;
+  $("ongoing").setAttribute("aria-label", `${active.length} under way`);
+  $("work").hidden = !shown.length;
+  $("work-title").textContent = active.length ? "Under way" : "Just finished";
+  $("work-clear").hidden = shown.length === active.length;
+  // The time is part of a row, so that it keeps running.
+  fill($("work-list"), shown.map((w) => ({ ...w, when: w.ended ? ago(new Date(w.ended)) : lasting(new Date(w.started)) })), workRow);
+}
+$("work-clear").onclick = () => {
+  const ids = work.filter((w) => w.ended).map(workID);
+  cleared.clear(); // the ones before are not listed any more
+  for (const id of ids) cleared.add(id);
+  localStorage.setItem("cleared", JSON.stringify(ids));
+  renderWork();
+};
+
+function lasting(since) {
+  const s = Math.max(0, Math.round((Date.now() - since) / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+function workRow(w) {
+  const make = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    if (text) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  };
+  const li = make("li");
+  const moved = w.kind === "move" && w.state === "done";
+  const what = {
+    move: `${w.ended ? (moved ? "Moved" : "Move of") : "Moving"} ${w.name} from ${w.host} to ${w.to}`,
+    job: `Job for ${w.host}/${w.name}`,
+    build: `Image ${imageLabel(w.name)} on ${w.host}`,
+  }[w.kind] || w.name;
+  const top = make("div", "", "top");
+  if (w.kind === "build") {
+    top.append(make("strong", what));
+  } else {
+    const a = make("a", what);
+    a.href = agentLink(moved ? w.to_target : w.target, w.name);
+    top.append(a);
+  }
+  const look = w.state === "done" ? "good" : w.state === "failed" ? "bad" : w.state === "waiting for you" ? "warn" : "busy";
+  const word = w.ended ? w.state : w.kind === "build" ? "building" : w.kind === "move" ? "moving" : w.state;
+  const state = make("span", "", `state ${look}`);
+  state.append(make("i"), word);
+  top.append(state);
+  li.append(top);
+  if (w.text) li.append(make("p", w.text, "what"));
+  if (w.message) li.append(make("p", w.message));
+  if (w.total_mb && !w.ended) {
+    const track = make("div", "", "bar-track");
+    const percent = Math.min(100, (100 * (w.done_mb || 0)) / w.total_mb);
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-label", what);
+    track.setAttribute("aria-valuenow", Math.round(percent));
+    const bar = make("i");
+    bar.style.width = `${percent}%`;
+    track.append(bar);
+    li.append(track, make("p", `${w.done_mb || 0} of ${w.total_mb} MB · ${w.when}`));
+  } else {
+    li.append(make("p", w.ended ? w.when : `for ${w.when}`));
+  }
+  return li;
+}
+
 let pushBusy = false;
 function renderPush(s) {
   $("push-state").textContent = s.url ? "Notifications are sent to your phone through ntfy." : "Off. They need the free ntfy app, and hold only the names of the host and agent and what happened.";
@@ -544,6 +632,7 @@ async function refresh() {
     $("app").hidden = false;
     showPage();
     loadEvents();
+    loadWork();
   } catch (e) {
     if (mine !== epoch) return;
     if (e instanceof SignedOut) return showLogin();
@@ -923,6 +1012,7 @@ $("move-form").onsubmit = async (e) => {
       problems.delete(moving.key);
       $("move").close();
       refresh();
+      window.scrollTo(0, 0); // to where its progress is shown
     }
   } catch (err) {
     if (err instanceof SignedOut) return showLogin();

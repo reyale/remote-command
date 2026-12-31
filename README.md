@@ -177,10 +177,13 @@ agentctl web               # show its addresses and certificate fingerprint
 agentctl web off
 ```
 
-It has three pages. Notifications lists what your agents finished, asked or ran into,
+It has three pages, and opens with Health. Notifications lists what your agents finished, asked or ran into,
 with a link to each agent, and chooses what is sent to your phone. Tapping a message
 on the phone opens the agent too. Health shows how busy each host and cluster is and
 which agents use the most; tap one to see just its agents.
+
+Moves, jobs and image builds that are under way are shown at the top of Agents, with how
+far they are, and for an hour how they ended.
 
 Agents lists the agents and can move them, by dragging one to another host or cluster
 or with Move. It can also turn them on or off, restart them, change their

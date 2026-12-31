@@ -30,11 +30,15 @@
   </header>
   <p id="banner" class="error" role="alert" hidden></p>
   <nav aria-label="Pages">
-    <a href="#agents">Agents</a>
-    <a href="#notifications">Notifications<span id="unread" hidden></span></a>
     <a href="#health">Health<span id="unwell" hidden></span></a>
+    <a href="#agents">Agents<span id="ongoing" hidden></span></a>
+    <a href="#notifications">Notifications<span id="unread" hidden></span></a>
   </nav>
-  <main id="page-agents">
+  <main id="page-agents" hidden>
+    <section id="work" aria-labelledby="work-title" hidden>
+      <div class="bar"><h2 id="work-title"></h2><button id="work-clear" class="quiet">Clear finished</button></div>
+      <ul id="work-list"></ul>
+    </section>
     <p id="only" hidden><a href="#agents">All hosts and clusters</a></p>
     <p id="missing" role="status" hidden></p>
     <div id="groups"></div>
@@ -70,7 +74,7 @@
       <p id="push-note" role="status"></p>
     </section>
   </main>
-  <main id="page-health" hidden>
+  <main id="page-health">
     <p id="verdict"></p>
     <ul id="health"></ul>
     <section id="others" hidden>

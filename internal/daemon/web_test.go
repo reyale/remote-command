@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/reyale/remote-command/internal/api"
 )
 
 const testPassword = "correct horse"
@@ -330,5 +333,35 @@ func TestIdle(t *testing.T) {
 	}
 	if idle(record{Name: "a", Type: "codex"}, "ready") == nil {
 		t.Error("codex reports nothing")
+	}
+}
+
+func TestWork(t *testing.T) {
+	w, url, client := site(t)
+	d := w.d
+	now := time.Now()
+	copying := &moveJob{to: "robo", target: "x", state: "working", message: "Copying it to robo", copying: true, total: 9 << 20, started: now}
+	copying.copied.Store(3 << 20)
+	d.moves = map[string]*moveJob{"a": copying, "b": {state: "done", started: now.Add(-3 * time.Hour), ended: now.Add(-2 * time.Hour)}}
+	d.jobs.all["c"] = &job{Job: api.Job{Text: strings.Repeat("é", 300), State: api.JobFailed, Note: "why", Started: now.Add(-time.Minute), Ended: now}}
+	failed := &build{started: now.Add(-time.Hour), done: make(chan struct{}), err: errors.New("x"), ended: now}
+	close(failed.done)
+	d.builds.last["node"] = failed
+	got := d.Work()
+	if len(got) != 3 || got[0].Name != "a" || got[0].DoneMB != 3 || got[0].TotalMB != 9 || got[0].Target != d.links.id() || !got[0].Ended.IsZero() ||
+		got[1].Message != "why" || len([]rune(got[1].Text)) != 201 || got[2].State != "failed" {
+		t.Errorf("%+v", got)
+	}
+	d.says(copying, "Starting it")
+	if x := d.Work()[0]; x.TotalMB != 0 || x.Message != "Starting it" {
+		t.Errorf("after copying: %+v", x)
+	}
+	c := client()
+	if code, _ := send(t, c, "GET", url+"/v1/hosts/magus/work", ""); code != 401 {
+		t.Errorf("without signing in: %d", code)
+	}
+	signIn(t, c, url, testPassword)
+	if code, body := send(t, c, "GET", url+"/v1/hosts/magus/work", ""); code != 200 || !strings.Contains(body, `"to":"robo"`) {
+		t.Errorf("%d %s", code, body)
 	}
 }

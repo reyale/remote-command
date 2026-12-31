@@ -67,6 +67,9 @@ type welcome struct {
 // moveJob is a move under way, or how the last one ended.
 type moveJob struct {
 	to      string
+	target  string
+	started time.Time
+	copying bool
 	state   string // "working", "done" or "failed"
 	message string
 	total   int64
@@ -242,7 +245,7 @@ func (d *Daemon) Move(ctx context.Context, name string, q api.MoveRequest) (api.
 	if w.Old != nil {
 		return api.MoveReply{Old: w.Old}, nil
 	}
-	j := &moveJob{to: to.name, state: "working", message: "Getting ready to move to " + to.name}
+	j := &moveJob{to: to.name, target: q.Target, started: time.Now(), state: "working", message: "Getting ready to move to " + to.name}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if old := d.moves[name]; old != nil && old.state == "working" {
@@ -285,6 +288,7 @@ func (d *Daemon) commits(ctx context.Context, r record) []string {
 func (d *Daemon) says(j *moveJob, format string, a ...any) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	j.copying = false
 	j.message = fmt.Sprintf(format, a...)
 }
 
@@ -488,7 +492,7 @@ func (d *Daemon) carry(ctx context.Context, r record, id string, m *luggage, to 
 		return err
 	}
 	d.mu.Lock()
-	j.total, j.message = m.Home.Bytes+m.Work.Bytes, "Copying it to "+to.name
+	j.total, j.copying, j.message = m.Home.Bytes+m.Work.Bytes, true, "Copying it to "+to.name
 	d.mu.Unlock()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

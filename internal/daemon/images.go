@@ -51,9 +51,11 @@ func (t *tail) String() string {
 
 // build is one image being built, or how the last try ended.
 type build struct {
-	done chan struct{}
-	log  tail
-	err  error // once done is closed
+	started time.Time
+	done    chan struct{}
+	log     tail
+	err     error // these once done is closed
+	ended   time.Time
 }
 
 func (b *build) running() bool {
@@ -138,7 +140,7 @@ func (m *builder) start(name string, force bool) *build {
 	if b := m.last[name]; b != nil && b.running() {
 		return b
 	}
-	b := &build{done: make(chan struct{})}
+	b := &build{started: time.Now(), done: make(chan struct{})}
 	m.last[name] = b
 	go func() {
 		m.one.Lock()
@@ -147,6 +149,7 @@ func (m *builder) start(name string, force bool) *build {
 		if b.err != nil {
 			log.Printf("image %s: %v", name, b.err)
 		}
+		b.ended = time.Now()
 		close(b.done)
 		m.d.found.poke()
 	}()

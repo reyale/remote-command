@@ -441,6 +441,9 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		reply(w, d.notify.settings(), err)
 	})
+	m.HandleFunc("GET /v1/work", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.Work(), nil)
+	})
 	m.HandleFunc("GET /v1/events", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.notify.recent(), nil)
 	})

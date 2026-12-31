@@ -426,6 +426,7 @@ var webCalls = []string{
 	"GET /v1/hosts/{host}/agents/{name}/logs",
 	"POST /v1/hosts/{host}/agents/{name}/input",
 	"GET /v1/hosts/{host}/events",
+	"GET /v1/hosts/{host}/work",
 	"GET /v1/hosts/{host}/agents/{name}/job",
 	"POST /v1/hosts/{host}/agents/{name}/job",
 	"GET /v1/notify",

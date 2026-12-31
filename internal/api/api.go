@@ -74,6 +74,24 @@ type MoveStatus struct {
 	TotalMB  int64  `json:"total_mb"`
 }
 
+// Work is something that takes a while: moving an agent, a one-off job, or
+// building an image.
+type Work struct {
+	Kind     string    `json:"kind"`   // "move", "job" or "build"
+	Target   string    `json:"target"` // Host.Target of where it happens
+	Host     string    `json:"host"`
+	Name     string    `json:"name"`  // of the agent or image
+	State    string    `json:"state"` // "done", "failed", or anything else while under way
+	Message  string    `json:"message,omitempty"`
+	Text     string    `json:"text,omitempty"` // what the job is
+	To       string    `json:"to,omitempty"`   // where an agent moves
+	ToTarget string    `json:"to_target,omitempty"`
+	DoneMB   int64     `json:"done_mb,omitempty"`
+	TotalMB  int64     `json:"total_mb,omitempty"` // only while copying
+	Started  time.Time `json:"started"`
+	Ended    time.Time `json:"ended,omitzero"`
+}
+
 // InputRequest is text to type into an agent's terminal, or one key to press.
 type InputRequest struct {
 	Text string `json:"text,omitempty"`
