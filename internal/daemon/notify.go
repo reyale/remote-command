@@ -316,6 +316,8 @@ func (n *notifier) post(ctx context.Context, x note) error {
 		m.Title, m.Message, m.Priority, m.Tags = who+" stopped", "An error ended its work, such as a usage limit or a lost connection.", 4, []string{"warning"}
 	case "crash":
 		m.Title, m.Message, m.Priority, m.Tags = who+" was turned off", "It kept crashing. See: agentctl logs "+who, 4, []string{"warning"}
+	case "job":
+		m.Title, m.Message, m.Priority, m.Tags = who+" did not finish its job", "See: agentctl job "+x.agent, 4, []string{"warning"}
 	case "test":
 		m.Title, m.Message, m.Tags = "agentctl on "+n.d.host, "Notifications work.", []string{"wave"}
 	}

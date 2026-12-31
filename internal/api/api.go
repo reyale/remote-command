@@ -38,6 +38,7 @@ type Agent struct {
 	Activity      string  `json:"activity,omitempty"` // while running, if the agent reports it
 	Note          string  `json:"note,omitempty"`     // why it does not start
 	Building      bool    `json:"building,omitempty"` // its image is being built
+	Job           string  `json:"job,omitempty"`      // state of the job under way, if any
 	UsedCPUs      float64 `json:"used_cpus,omitempty"`
 	UsedMemoryMB  int64   `json:"used_memory_mb,omitempty"`
 }
@@ -82,6 +83,31 @@ type InputRequest struct {
 	Unattended bool `json:"unattended,omitempty"`
 }
 
+// JobRequest is one piece of work: the agent is turned on for it, and off after.
+type JobRequest struct {
+	Text  string  `json:"text"`
+	Fresh bool    `json:"fresh,omitempty"` // in a new conversation
+	Hours float64 `json:"hours,omitempty"` // when to give up, 12 if not given
+}
+
+// States of a Job.
+const (
+	JobStarting = "starting"
+	JobWorking  = "working"
+	JobWaiting  = "waiting for you"
+	JobDone     = "done"
+	JobFailed   = "failed"
+)
+
+type Job struct {
+	Text    string    `json:"text"`
+	State   string    `json:"state"`
+	Note    string    `json:"note,omitempty"`   // what went wrong
+	Result  string    `json:"result,omitempty"` // the agent's last message
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended,omitzero"` // not there while under way
+}
+
 // TokenRequest makes a token for a program, such as a scheduler.
 type TokenRequest struct {
 	Name string `json:"name"`
@@ -108,7 +134,7 @@ type NotifySettings struct {
 }
 
 // NotifyKinds are the kinds of Event.
-var NotifyKinds = []string{"waiting", "done", "error", "crash"}
+var NotifyKinds = []string{"waiting", "done", "error", "crash", "job"}
 
 // NotifySkip says which kinds of Event not to send to the phone.
 type NotifySkip struct {

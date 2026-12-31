@@ -29,6 +29,8 @@ var tokenCalls = []string{
 	"GET /v1/hosts/{host}/agents/{name}",
 	"PUT /v1/hosts/{host}/agents/{name}/state",
 	"POST /v1/hosts/{host}/agents/{name}/restart",
+	"GET /v1/hosts/{host}/agents/{name}/job",
+	"POST /v1/hosts/{host}/agents/{name}/job",
 }
 
 const tokenPrefix = "agentctl_"

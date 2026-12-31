@@ -166,3 +166,11 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 .place th { color: var(--soft); font-weight: 500; }
 .place th, .place td { text-align: right; padding: 8px 0 8px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
 .place :is(th, td):first-child { text-align: left; padding-left: 0; white-space: normal; overflow-wrap: anywhere; }
+#job-last { margin-top: 12px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+#job .state { white-space: normal; }
+#job-text { margin-top: 6px; color: var(--soft); overflow-wrap: anywhere; max-height: 20dvh; overflow: auto; }
+#job-result { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35dvh; overflow: auto; margin: 10px 0; font: inherit; }
+#job-result:empty { display: none; }
+#job textarea { width: 100%; }
+#job .check { margin: 12px 0 0; }
+#job .hint { margin-top: 10px; }

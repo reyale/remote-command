@@ -290,6 +290,7 @@ func TestTokens(t *testing.T) {
 		{"PUT", agent + "/state", `{"state":"on"}`, 400, "no agent"},
 		{"POST", agent + "/restart", "", 400, "no agent"},
 		{"POST", agent + "/input", `{"text":"hi"}`, 400, "no agent"},
+		{"POST", agent + "/job", `{"text":"hi"}`, 400, "no agent"}, {"GET", agent + "/job", "", 400, "no agent"},
 		{"POST", agent + "/input", `{"key":"enter"}`, 400, "not press keys"},
 		{"GET", agent + "/logs", "", 403, ""}, {"POST", agent + "/purge", "{}", 403, ""}, {"DELETE", agent, "", 403, ""},
 		{"POST", agent + "/move", "{}", 403, ""}, {"POST", agent + "/create", "{}", 403, ""}, {"PUT", agent + "/limits", "{}", 403, ""},

@@ -62,6 +62,7 @@
           <label class="check"><input type="checkbox" value="done"> <span>An agent is done</span></label>
           <label class="check"><input type="checkbox" value="error"> <span>An error stopped an agent</span></label>
           <label class="check"><input type="checkbox" value="crash"> <span>An agent kept crashing</span></label>
+          <label class="check"><input type="checkbox" value="job"> <span>An agent did not finish a job</span></label>
         </fieldset>
         <button id="push-test">Send a test</button>
       </div>
@@ -131,6 +132,7 @@
         <button class="logs">Screen</button>
         <button class="limits">Settings</button>
         <button class="talks">Conversations</button>
+        <button class="job">Job</button>
         <button class="move">Move</button>
         <button class="remove">Remove</button>
       </div>
@@ -159,6 +161,25 @@
     <p class="hint">A new image is used from the next restart.</p>
     <p class="error" id="limits-error" role="alert"></p>
     <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="job" aria-labelledby="job-title">
+  <form id="job-form">
+    <h2 id="job-title"></h2>
+    <div id="job-last" hidden>
+      <p id="job-state" class="state"><i></i><span></span></p>
+      <p id="job-text"></p>
+      <pre id="job-result" tabindex="0"></pre>
+    </div>
+    <div id="job-new">
+      <label for="job-what">What should it do?</label>
+      <textarea id="job-what" rows="3" maxlength="5000" required></textarea>
+      <label class="check"><input id="job-fresh" type="checkbox"> <span>In a fresh conversation</span></label>
+      <p class="hint" id="job-hint"></p>
+    </div>
+    <p class="error" id="job-error" role="alert"></p>
+    <div class="buttons"><button type="button" id="job-close">Close</button><button class="primary" id="job-ok">Start</button></div>
   </form>
 </dialog>
 

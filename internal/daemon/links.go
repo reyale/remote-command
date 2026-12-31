@@ -1040,7 +1040,7 @@ var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
 	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"}, {"PUT", "/image"},
 	{"POST", "/create"}, {"GET", "/signin"}, {"POST", "/signin"}, {"DELETE", "/signin"}, {"POST", "/signin/code"},
-	{"POST", "/move"}, {"GET", "/move"},
+	{"POST", "/move"}, {"GET", "/move"}, {"POST", "/job"}, {"GET", "/job"},
 }
 
 // moveCalls are what the host that an agent leaves asks of the one it goes to.

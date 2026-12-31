@@ -38,6 +38,10 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl on | off | restart NAME
   agentctl attach NAME            leave it running with Ctrl-b, then d
   agentctl logs NAME
+  agentctl job NAME "WHAT TO DO" [--new] [--wait] [--hours 12]
+                                  turn it on, have it do this, and turn it off again;
+                                  --new does it in a fresh conversation
+  agentctl job NAME               its latest job, with the agent's last message
   agentctl new NAME               start a fresh conversation, keep the old one
   agentctl sessions NAME          list its conversations
   agentctl resume NAME ID         go back to one (these three: Claude only)
@@ -127,7 +131,7 @@ func run(args []string) error {
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
 		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
-		"new": newSession, "fetch": fetch, "migrate": migrate, "sessions": sessions, "resume": resume,
+		"new": newSession, "fetch": fetch, "migrate": migrate, "job": job, "sessions": sessions, "resume": resume,
 		"on":      starting(change("PUT", "state", api.StateRequest{State: "on"}, "is on")),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
 		"restart": starting(change("POST", "restart", nil, "restarted")),

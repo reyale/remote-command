@@ -94,6 +94,7 @@ type Daemon struct {
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 
+	jobs    *jobs
 	signIns map[string]*signInJob // guarded by mu
 	moves   map[string]*moveJob   // the same
 }
@@ -122,6 +123,9 @@ func New(cfg Config) (*Daemon, error) {
 		locks:    map[string]*sync.Mutex{},
 		signIns:  map[string]*signInJob{},
 		sampler:  newSampler(cfg.Home),
+	}
+	if d.jobs, err = openJobs(cfg.Home); err != nil {
+		return nil, fmt.Errorf("reading the jobs: %w", err)
 	}
 	d.box = dockerEngine{d}
 	d.builds = &builder{d: d, one: &sync.Mutex{}, last: map[string]*build{}}
@@ -205,6 +209,7 @@ func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	if r.On {
 		a.Note = c.Note
 	}
+	a.Job = d.jobs.running(r.Name)
 	building, failed := d.builds.progress(r.Image)
 	a.Building = building && r.On
 	if a.State == "stopped outside agentctl" && building {

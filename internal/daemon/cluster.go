@@ -85,7 +85,11 @@ func (d *Daemon) newCluster(cc clusterConfig) (*Daemon, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading the agents of cluster %s: %w", cc.Name, err)
 	}
-	x := &Daemon{cfg: cfg, store: st, host: cc.Name, locks: map[string]*sync.Mutex{}, signIns: map[string]*signInJob{},
+	js, err := openJobs(cfg.Home)
+	if err != nil {
+		return nil, fmt.Errorf("reading the jobs of cluster %s: %w", cc.Name, err)
+	}
+	x := &Daemon{cfg: cfg, jobs: js, store: st, host: cc.Name, locks: map[string]*sync.Mutex{}, signIns: map[string]*signInJob{},
 		sampler: newSampler(cfg.Home), recipes: d.recipes, notify: d.notify, web: d.web, found: d.found, links: d.links}
 	x.builds = &builder{d: x, one: d.builds.one, last: map[string]*build{}}
 	x.cluster = &cluster{d: x, cfg: cc, kubectl: findProgram("kubectl"), pushed: map[string]bool{}}
@@ -166,6 +170,7 @@ func (s *clusters) begin(x *Daemon) { // the caller holds mu
 		x.watch(ctx)
 	})
 	all.Go(func() { x.watchActivity(ctx) })
+	all.Go(func() { x.runJobs(ctx) })
 	all.Go(func() { x.cluster.run(ctx) })
 	s.stop[x.host] = func() { cancel(); all.Wait() }
 }

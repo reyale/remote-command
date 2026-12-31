@@ -172,6 +172,7 @@ func (d *Daemon) erase(ctx context.Context, r record, dir bool) error {
 	if err := d.box.deleteHome(ctx, name); err != nil {
 		return err
 	}
+	d.jobs.drop(name)
 	if dir && d.cluster == nil { // in a cluster it went with the home
 		if err := deleteTree(r.Dir); err != nil {
 			return err

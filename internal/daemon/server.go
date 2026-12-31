@@ -65,6 +65,7 @@ func Run(ctx context.Context, cfg Config) error {
 		d.watch(ctx)
 	}()
 	go d.watchActivity(ctx)
+	go d.runJobs(ctx)
 	go d.notify.run(ctx)
 	go d.sampler.run(ctx)
 	d.clusters.run(ctx)
@@ -293,6 +294,18 @@ func (d *Daemon) Handler() http.Handler {
 		q, err := decode[api.InputRequest](r)
 		if err == nil {
 			v, err = d.Input(bg(r), name(r), q)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("GET /v1/agents/{name}/job", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.Job(name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/job", func(w http.ResponseWriter, r *http.Request) {
+		var v api.Job
+		q, err := decode[api.JobRequest](r)
+		if err == nil {
+			v, err = d.StartJob(name(r), q)
 		}
 		reply(w, v, err)
 	})

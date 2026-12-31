@@ -62,6 +62,7 @@ function note(a) {
   if (a.state === "image build failed") return `Its image did not build. See Images under ${a.hostName}, then turn it on again.`;
   if (a.state === "building image") return "It starts when its image is built. This can take some minutes.";
   if (a.note && a.live) return a.note;
+  if (a.job && a.live) return a.job === "waiting for you" ? "Its job needs an answer from you to go on." : "It is doing a job. See Job.";
   if (a.building && a.live) return "A newer image is being built for it.";
   if (a.state === "needs setup" && a.type === "agy") return `Finish on ${a.hostName} with: agentctl setup ${a.name}`;
   return "";
@@ -162,6 +163,7 @@ function renderAgents(list, agents) {
       el.querySelector(".limits").onclick = () => openLimits(el.agent);
       el.querySelector(".talks").onclick = () => openTalks(el.agent);
       el.querySelector(".remove").onclick = () => openRemove(el.agent);
+      el.querySelector(".job").onclick = () => openJob(el.agent);
       el.querySelector(".move").onclick = () => openMove(el.agent);
       cards.set(a.key, el);
     }
@@ -198,6 +200,8 @@ function renderAgents(list, agents) {
     el.querySelector(".talks").hidden = a.type !== "claude";
     el.querySelector(".talks").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".logs").disabled = !a.live || !a.auth || a.state === "moving";
+    el.querySelector(".job").hidden = a.type !== "claude";
+    el.querySelector(".job").disabled = !a.live || !!doing || !a.auth || a.state === "moving";
     el.querySelector(".move").hidden = a.type !== "claude" || !elsewhere(a).length;
     el.querySelector(".remove").disabled = !a.live || !!doing;
     el.querySelector(".move").disabled = !a.live || !!doing || !a.auth;
@@ -272,6 +276,7 @@ const kinds = {
   done: ["good", "Done"],
   error: ["bad", "Stopped by an error"],
   crash: ["bad", "Kept crashing, so it was turned off"],
+  job: ["bad", "Did not finish its job"],
 };
 
 function ago(t) {
@@ -719,6 +724,57 @@ $("limits-form").onsubmit = async (e) => {
 
 // elsewhere lists where an agent could go.
 const elsewhere = (a) => places.filter((h) => h.target && h.id !== a.hostID && (h.self || h.status === "online"));
+
+let jobFor = 0; // counts openings of the dialog
+async function openJob(a) {
+  const mine = ++jobFor;
+  const show = (j) => {
+    const busy = !!j && !j.ended;
+    $("job-last").hidden = !j;
+    if (j) {
+      const took = j.ended && Math.max(1, Math.round((new Date(j.ended) - new Date(j.started)) / 60000));
+      $("job-state").className = `state ${{ done: "good", failed: "bad", "waiting for you": "warn" }[j.state] || ""}`;
+      $("job-state").lastElementChild.textContent = busy ? `Job: ${j.state}, started ${ago(new Date(j.started))}` : `Last job: ${j.state}, ${ago(new Date(j.ended))}, took ${took} min${j.note ? `. Note: ${j.note}` : ""}`;
+      if ($("job-text").textContent !== j.text) $("job-text").textContent = j.text;
+      if ($("job-result").textContent !== (j.result || "")) $("job-result").textContent = j.result || "";
+    }
+    $("job-new").hidden = $("job-ok").hidden = busy;
+  };
+  const get = () => call("GET", agentPath(a, "job")).catch((e) => {
+    if (e instanceof SignedOut) showLogin();
+    return null; // none yet, or cannot be reached
+  });
+  $("job-title").textContent = `Job for ${title(a)}`;
+  $("job-error").textContent = "";
+  $("job-hint").textContent = a.on ? "The agent is on, and stays on after the job." : "The agent is turned on for this and off again when it is done. If it asks you something, it waits.";
+  $("job-ok").disabled = false;
+  show(null);
+  $("job-form").onsubmit = async (e) => {
+    e.preventDefault();
+    $("job-ok").disabled = true;
+    $("job-error").textContent = "";
+    try {
+      const j = await call("POST", agentPath(a, "job"), { text: $("job-what").value, fresh: $("job-fresh").checked });
+      $("job-what").value = "";
+      if (mine === jobFor) show(j);
+      refresh();
+    } catch (err) {
+      if (err instanceof SignedOut) return showLogin();
+      if (mine === jobFor) $("job-error").textContent = err instanceof TypeError ? "Can’t reach this host." : err.message;
+    }
+    $("job-ok").disabled = false;
+  };
+  $("job").showModal();
+  while (mine === jobFor) {
+    const j = document.hidden || $("job-ok").disabled ? null : await get();
+    if (mine === jobFor && j) show(j);
+    await new Promise((r) => setTimeout(r, REFRESH));
+  }
+}
+$("job-close").onclick = () => $("job").close();
+$("job").onclose = () => {
+  if (!$("job").open) jobFor++;
+};
 
 let moving = null;
 let replacing = ""; // the old copy that the owner was told about

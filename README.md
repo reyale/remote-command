@@ -200,6 +200,24 @@ Browsers warn about its certificate until you install the host's root
 certificate, which the sign-in page links to. Compare its fingerprint with
 `agentctl web` first. It can only vouch for private addresses and local names.
 
+## One-off jobs
+
+```
+agentctl job blog "Update the dependencies, run the tests and push a branch"
+agentctl job blog                # how it goes, then the agent's last message
+```
+
+This turns a Claude agent on, has it do one thing, and turns it off again. `--new` does it
+in a fresh conversation, and `--wait` waits and prints the agent's last message, with an
+error code if it failed. An agent that was on already stays on.
+
+- If the agent asks you something, you are notified and the job waits. Answer from the
+  website, or attach. The job goes on from there.
+- After 12 hours, or `--hours`, it is given up and the agent turned off.
+- To stop a job, turn the agent off. If you press Escape in its terminal instead, the job
+  ends but the agent stays on, for you to take over.
+- The agent's files stay as they are. Ask it to commit or push what you want to keep.
+
 ## For schedulers and other programs
 
 agentctl has no scheduler. One can use the REST API of any host to reach the agents on
@@ -215,7 +233,9 @@ agentctl token add nightly       # prints it once; agentctl token rm nightly end
 | `GET /v1/hosts/HOST/agents/NAME` | one agent as it is now |
 | `PUT /v1/hosts/HOST/agents/NAME/state` | `{"state":"on"}` or `{"state":"off"}` |
 | `POST /v1/hosts/HOST/agents/NAME/restart` | |
-| `POST /v1/hosts/HOST/agents/NAME/input` | `{"text":"Update the dependencies"}` gives it work |
+| `POST /v1/hosts/HOST/agents/NAME/job` | `{"text":"Update the dependencies"}`: turn it on, have it do this, turn it off |
+| `GET /v1/hosts/HOST/agents/NAME/job` | how that goes, and the agent's last message |
+| `POST /v1/hosts/HOST/agents/NAME/input` | `{"text":"Update the dependencies"}` types this to an agent that is on |
 | `GET /v1/hosts/HOST/events` | what its agents finished, asked or ran into |
 
 HOST in a path is a host's or cluster's name. Send the token as `Authorization: Bearer
@@ -224,16 +244,19 @@ TOKEN`. An error has another status than 200 and says why in `error`.
 ```
 curl https://magus.local:7443/agentctl-root.crt -k -o root.crt   # compare with agentctl web
 curl --cacert root.crt -H "Authorization: Bearer $TOKEN" \
-  -d '{"text":"Update the dependencies and run the tests"}' \
-  https://magus.local:7443/v1/hosts/magus/agents/blog/input
+  -d '{"text":"Update the dependencies, run the tests and push a branch"}' \
+  https://magus.local:7443/v1/hosts/magus/agents/blog/job
 ```
 
-Turning an agent on returns before it is ready: ask for the agent until its `activity` is
+A job is most often all you need; see "One-off jobs". It can also take `"fresh":true` and
+`"hours":2`. It is over once it has an `ended`, and then its `state` is `done` or `failed`.
+
+To do the steps yourself: turning an agent on returns before it is ready: ask for the agent until its `activity` is
 `ready`. Work is only taken by a Claude agent that is `ready`, `done` or `stopped by an
 error`, and the call returns once it has begun. Then ask until `activity` is `done`,
 `stopped by an error` or `waiting for you`.
 
-A token cannot answer an agent's prompts, read its screen, or add, move or delete
+A token cannot answer an agent's prompts, read its screen beyond the end of a job, or add, move or delete
 agents. But it can tell them what to do, so keep it as safe as a password. A new website
 password does not end it.
 
