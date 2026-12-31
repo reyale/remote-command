@@ -130,7 +130,6 @@ function render(hosts) {
   const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
   $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
   renderHealth(hosts, all);
-  markMoves();
   renderNow(all);
   arrive(all);
   document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
@@ -180,6 +179,7 @@ function renderAgents(list, agents) {
     };
     const shown = a.activity || a.state;
     set(".state span", doing || (a.live ? shown : `was ${shown}`));
+    el.classList.toggle("moving", doing === "moving…");
     el.querySelector(".state").className = `state ${doing === "moving…" ? "move" : doing || !a.live ? "" : looks[shown] || ""}`;
     const signIn = a.auth === "account" ? "remote control" : a.auth === "apikey" ? "API key, no remote control" : "not signed in";
     // Limits come a moment after an agent on another host is first heard of.
@@ -422,34 +422,7 @@ async function loadWork() {
   renderWork();
 }
 
-// markMoves colours the hosts that an agent is moving between, and the agent.
-function markMoves() {
-  const moves = work.filter((w) => w.kind === "move" && !w.ended);
-  const health = $("health").children;
-  places.forEach((h, i) => {
-    const target = h.target || h.id;
-    const out = moves.filter((w) => w.target === target).map((w) => w.name);
-    const into = moves.filter((w) => w.to_target === target).map((w) => w.name);
-    const text = [out.length && `sending ${out.join(", ")}`, into.length && `receiving ${into.join(", ")}`].filter(Boolean).join(" · ");
-    for (const el of [groups.get(h.id), health[i]]) {
-      if (!el) continue;
-      const was = el.classList.contains("moving");
-      el.classList.toggle("moving", !!text);
-      const state = el.querySelector(".state");
-      if (text) {
-        state.className = "state move";
-        state.lastElementChild.textContent = text;
-      } else if (was) {
-        state.className = "state"; // its own state comes with the next refresh
-        state.lastElementChild.textContent = "";
-      }
-    }
-  });
-  for (const el of cards.values()) el.classList.toggle("moving", el.agent.state === "moving");
-}
-
 function renderWork() {
-  markMoves();
   const active = work.filter((w) => !w.ended);
   const shown = [...active, ...work.filter((w) => w.ended && !cleared.has(workID(w)))];
   $("ongoing").hidden = !active.length;
@@ -608,12 +581,13 @@ function renderHealth(hosts, all) {
     if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
     el.querySelector(".count").textContent = facts.join(" · ");
     const using = all
-      .filter((a) => a.hostID === h.id && live && a.used_memory_mb)
-      .sort((a, b) => b.used_memory_mb - a.used_memory_mb)
-      .map((a) => ({ target: a.hostTarget, name: a.name, cpus: `${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus}`, memory: `${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB` }));
+      .filter((a) => a.hostID === h.id && live && (a.used_memory_mb || a.state === "moving"))
+      .sort((a, b) => (b.used_memory_mb || 0) - (a.used_memory_mb || 0))
+      .map((a) => a.state === "moving" ? { target: a.hostTarget, name: a.name, cpus: "", memory: "moving…", moving: true } : ({ target: a.hostTarget, name: a.name, cpus: `${Math.round((a.used_cpus || 0) * 10) / 10} of ${a.cpus}`, memory: `${gb(a.used_memory_mb)} of ${gb(a.memory_mb)} GB` }));
     el.querySelector("table").hidden = !using.length;
     fill(el.querySelector("tbody"), using, (u) => {
       const tr = document.createElement("tr");
+      if (u.moving) tr.className = "moving";
       const a = Object.assign(document.createElement("a"), { href: agentLink(u.target, u.name), textContent: u.name });
       const cells = [a, u.cpus, u.memory].map((c) => {
         const td = document.createElement("td");

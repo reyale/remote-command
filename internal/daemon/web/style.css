@@ -206,8 +206,6 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 :is(.state.busy, .state.move) i { animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { :is(.state.busy, .state.move) i { animation: none; } }
-.moving { --tint: color-mix(in srgb, var(--move) 14%, var(--bg)); }
-.group.moving { background: var(--tint); box-shadow: 0 0 0 8px var(--tint); border-color: transparent; border-radius: 2px; }
-.place.moving, .agent.moving { background: color-mix(in srgb, var(--move) 10%, var(--card)); border-color: var(--move); }
-.group.moving .fold .state { white-space: normal; text-align: right; }
+.agent.moving { background: color-mix(in srgb, var(--move) 10%, var(--card)); border-color: var(--move); }
+.place tr.moving :is(td, a) { color: var(--move); }
 #work-list li:has(.state.move) .bar-track i { background: var(--move); }

@@ -183,8 +183,8 @@ on the phone opens the agent too. Health shows how busy each host and cluster is
 which agents use the most; tap one to open its agents.
 
 Moves, jobs and image builds that are under way are shown at the top of Agents, with how
-far they are, and for an hour how they ended. Hosts turn blue while an agent moves
-between them.
+far they are, and for an hour how they ended. An agent is blue while it
+moves.
 
 Agents lists the agents and can move them, by dragging one to another host or cluster
 or with Move. It can also turn them on or off, restart them, change their
