@@ -158,6 +158,7 @@ function renderAgents(list, agents) {
       el.querySelector(".logs").onclick = () => openScreen(el.agent);
       el.querySelector(".limits").onclick = () => openLimits(el.agent);
       el.querySelector(".talks").onclick = () => openTalks(el.agent);
+      el.querySelector(".remove").onclick = () => openRemove(el.agent);
       el.querySelector(".move").onclick = () => openMove(el.agent);
       cards.set(a.key, el);
     }
@@ -195,6 +196,7 @@ function renderAgents(list, agents) {
     el.querySelector(".talks").disabled = !a.live || !!doing || !a.auth;
     el.querySelector(".logs").disabled = !a.live || !a.auth || a.state === "moving";
     el.querySelector(".move").hidden = a.type !== "claude" || !elsewhere(a).length;
+    el.querySelector(".remove").disabled = !a.live || !!doing;
     el.querySelector(".move").disabled = !a.live || !!doing || !a.auth;
   });
 }
@@ -484,6 +486,54 @@ $("move-form").onsubmit = async (e) => {
     $("move-error").textContent = err.message;
   }
   $("move-ok").disabled = false;
+};
+
+let removing = null;
+async function openRemove(a) {
+  const mine = (removing = { agent: a, check: "" });
+  $("remove-title").textContent = `Delete ${title(a)}?`;
+  $("remove-what").textContent = "Checking it for unsaved work…";
+  $("remove-lost").hidden = $("remove-sure").hidden = true;
+  $("remove-agree").checked = $("remove-agree").required = false;
+  $("remove-error").textContent = "";
+  $("remove-ok").disabled = true;
+  $("remove").showModal();
+  let p;
+  try {
+    p = await call("GET", agentPath(a, "purge"));
+  } catch (e) {
+    if (mine !== removing) return;
+    if (e instanceof SignedOut) return showLogin();
+    $("remove-what").textContent = "Nothing was deleted.";
+    $("remove-error").textContent = e instanceof TypeError ? "Can’t reach this host." : e.message;
+    return;
+  }
+  if (mine !== removing) return;
+  const lost = [];
+  if (p.unchecked) lost.push(`It could not be checked: ${p.unchecked}`);
+  if (p.changes) lost.push(`${p.changes} file${p.changes === 1 ? "" : "s"} with uncommitted changes`);
+  const commits = p.commits || [];
+  for (const c of commits) lost.push(`Commit ${c}`);
+  if (p.commit_count > commits.length) lost.push(`${p.commit_count - commits.length} more commits`);
+  $("remove-what").textContent = "This deletes its login and conversations for good" +
+    (p.deletes_dir ? `, and its folder ${p.dir}.` : `. Your folder ${p.dir} is not touched.`) +
+    (lost.length ? " This exists nowhere else:" : p.deletes_dir ? " Everything in the folder is committed and exists elsewhere." : "");
+  $("remove-lost").replaceChildren(...lost.map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+  $("remove-lost").hidden = $("remove-sure").hidden = !lost.length;
+  $("remove-agree").required = lost.length > 0;
+  mine.check = p.check;
+  $("remove-ok").disabled = false;
+}
+$("remove-cancel").onclick = () => $("remove").close();
+$("remove").onclose = () => {
+  if (!$("remove").open) removing = null; // this comes late, maybe after it was opened again
+};
+$("remove-form").onsubmit = (e) => {
+  e.preventDefault();
+  if (!removing || !removing.check) return;
+  const { agent, check } = removing;
+  $("remove").close();
+  change(agent, "deleting…", "POST", "purge", { check });
 };
 
 let adding = 0; // counts openings of the dialog, so that late replies are dropped

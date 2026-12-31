@@ -396,8 +396,8 @@ func (w *website) logout(rw http.ResponseWriter, r *http.Request) {
 	reply(rw, nil, err)
 }
 
-// webCalls is the part of the API that the website may use. Removing agents and
-// sharing folders with them are left to the command line on purpose.
+// webCalls is the part of the API that the website may use. Sharing folders with
+// agents is left to the command line on purpose.
 var webCalls = []string{
 	"GET /v1/agents",
 	"GET /v1/hosts",
@@ -424,6 +424,8 @@ var webCalls = []string{
 	"GET /v1/hosts/{host}/images/{image}/log",
 	"PUT /v1/hosts/{host}/agents/{name}/image",
 	"POST /v1/hosts/{host}/agents/{name}/move",
+	"GET /v1/hosts/{host}/agents/{name}/purge",
+	"POST /v1/hosts/{host}/agents/{name}/purge",
 	"POST /v1/hosts/{host}/agents/{name}/create",
 	"GET /v1/hosts/{host}/agents/{name}/signin",
 	"POST /v1/hosts/{host}/agents/{name}/signin",

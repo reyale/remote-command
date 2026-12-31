@@ -153,7 +153,7 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 		return err
 	}
 	if now.Check != check {
-		return badf("%s has changed since you were asked, so nothing was deleted; it is now off. Run the command again to see what is new", name)
+		return badf("%s has changed since you were asked, so nothing was deleted; it is now off. Try again to see what is new", name)
 	}
 	if err := d.box.remove(ctx, name); err != nil {
 		return err

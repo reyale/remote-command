@@ -21,6 +21,7 @@ button { cursor: pointer; font-weight: 500; }
 button:hover:not(:disabled) { border-color: var(--soft); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button.danger { background: var(--bad); border-color: var(--bad); }
 button.quiet { border-color: transparent; background: none; color: var(--soft); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input { width: 100%; }
@@ -63,6 +64,9 @@ dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--c
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 #confirm p { margin-top: 8px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+#remove-what { margin-top: 8px; overflow-wrap: anywhere; }
+#remove-sure { margin-top: 14px; }
+#remove-lost { margin: 12px 0 0; padding-left: 20px; overflow-wrap: anywhere; }
 #limits .hint, #move .hint, #move-old { margin-top: 12px; }
 #move-old { overflow-wrap: anywhere; }
 #screen { width: min(1100px, calc(100vw - 24px)); max-width: none; padding: 16px; }

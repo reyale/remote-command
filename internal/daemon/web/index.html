@@ -74,6 +74,7 @@
         <button class="limits">Settings</button>
         <button class="talks">Conversations</button>
         <button class="move">Move</button>
+        <button class="remove">Remove</button>
       </div>
     </div>
   </li>
@@ -112,6 +113,17 @@
     <p id="move-old" role="status" hidden></p>
     <p class="error" id="move-error" role="alert"></p>
     <div class="buttons"><button type="button" id="move-cancel">Cancel</button><button class="primary" id="move-ok">Move</button></div>
+  </form>
+</dialog>
+
+<dialog id="remove" aria-labelledby="remove-title">
+  <form id="remove-form">
+    <h2 id="remove-title"></h2>
+    <p id="remove-what" role="status"></p>
+    <ul id="remove-lost" hidden></ul>
+    <label class="check" id="remove-sure" hidden><input id="remove-agree" type="checkbox"> <span>Delete this unsaved work too</span></label>
+    <p class="error" id="remove-error" role="alert"></p>
+    <div class="buttons"><button type="button" id="remove-cancel">Cancel</button><button class="primary danger" id="remove-ok">Delete</button></div>
   </form>
 </dialog>
 

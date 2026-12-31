@@ -185,8 +185,10 @@ with the recipes, and can start a build.
 
 It can also add Claude and Codex agents and sign them in. It only clones: a git
 repository from the host's home folder, or one at an `https://` or `git@` address,
-with that host's own git access. Sharing a folder, writing a recipe, adding agy
-agents and removing agents need the command line.
+with that host's own git access. Remove deletes an agent for good, with its login,
+conversations and clone, after showing what work exists nowhere else. Sharing a folder,
+writing a recipe and adding agy agents need the command line, and so does `agentctl
+remove NAME`, which keeps the data.
 
 The site is HTTPS on port 7443 and refuses connections from public addresses.
 Browsers warn about its certificate until you install the host's root
