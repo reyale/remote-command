@@ -174,6 +174,20 @@ func (d *Daemon) localHandler() http.Handler {
 		v, err := d.clusters.drop(r.PathValue("cluster"))
 		reply(w, v, err)
 	})
+	m.HandleFunc("GET /v1/tokens", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, d.tokens.list(), nil)
+	})
+	m.HandleFunc("POST /v1/tokens", func(w http.ResponseWriter, r *http.Request) {
+		var v api.NewToken
+		q, err := decode[api.TokenRequest](r)
+		if err == nil {
+			v, err = d.tokens.add(q.Name)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("DELETE /v1/tokens/{name}", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, d.tokens.remove(r.PathValue("name")))
+	})
 	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.web.Status(), nil)
 	})

@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/reyale/remote-command/internal/api"
@@ -52,6 +53,18 @@ func (d *Daemon) Input(ctx context.Context, name string, q api.InputRequest) (ap
 	} else if a.State != "running" {
 		return out, badf("%s is not running", name)
 	}
+	before := ""
+	if q.Unattended {
+		if q.Key != "" {
+			return out, badf("keys are for people")
+		}
+		if err := idle(r, d.box.activity(ctx, r)); err != nil {
+			return out, err
+		}
+		if before, err = d.reported(ctx, name); err != nil {
+			return out, err
+		}
+	}
 	// Someone may have scrolled up in the terminal, where keys mean other things.
 	script := `tmux if-shell -F -t main '#{pane_in_mode}' 'send-keys -t main -X cancel'; `
 	if key != "" {
@@ -68,5 +81,55 @@ func (d *Daemon) Input(ctx context.Context, name string, q api.InputRequest) (ap
 		_, err = d.box.exec(ctx, name, "", "tmux", "send-keys", "-t", "main", "Enter")
 		out.Entered = err == nil
 	}
+	if q.Unattended && err == nil {
+		return out, d.begins(ctx, r, before, out.Entered)
+	}
 	return out, err
+}
+
+// idle says why an agent cannot be given work by a program now, if so.
+func idle(r record, word string) error {
+	switch {
+	case r.Type != "claude":
+		return badf("%s does not report what it is doing, so only a person can type to it", r.Name)
+	case word == "ready" || word == "done" || word == "error":
+		return nil
+	case word == "working":
+		return badf("%s is still working on something", r.Name)
+	case word == "":
+		return badf("%s is not ready yet", r.Name)
+	}
+	return badf("%s is waiting for an answer from you", r.Name)
+}
+
+// reported tells when an agent last reported what it does.
+func (d *Daemon) reported(ctx context.Context, name string) (string, error) {
+	return d.box.exec(ctx, name, "", "stat", "-c", "%y", "/run/agentctl/activity")
+}
+
+// beginLimit is how long an agent may take to begin with what was typed.
+const beginLimit = 15 * time.Second
+
+// begins waits until an agent's state is about the text just typed. Otherwise a
+// program that asks for it next could take the end of earlier work for that of this.
+func (d *Daemon) begins(ctx context.Context, r record, before string, entered bool) error {
+	if !entered {
+		return badf("%s has just asked something, so the text is typed but not sent", r.Name)
+	}
+	for end := time.Now().Add(beginLimit); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		switch d.activity(r) { // the same as in its state
+		case "working", "waiting", "unanswered":
+			return nil
+		case "done", "error": // maybe of this work already, if it was quick
+			if now, err := d.reported(ctx, r.Name); err == nil && now != before {
+				if w := d.box.activity(ctx, r); w == "done" || w == "error" {
+					return nil
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	return badf("the text was typed, but %s has not begun with it; look at its screen", r.Name)
 }

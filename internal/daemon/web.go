@@ -481,7 +481,7 @@ func (w *website) handler() http.Handler {
 	m.Handle("GET /", http.FileServerFS(files))
 
 	guarded := http.NewCrossOriginProtection().Handler(m)
-	peers := w.d.links.peerHandler()
+	peers, programs := w.d.links.peerHandler(), w.d.tokens.handler(calls)
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		// Only connections that asked for a linked host have verified chains.
 		if len(r.TLS.VerifiedChains) > 0 {
@@ -501,6 +501,10 @@ func (w *website) handler() http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		if r.Header.Get("Authorization") != "" { // a browser never adds this by itself
+			programs.ServeHTTP(rw, r)
+			return
+		}
 		guarded.ServeHTTP(rw, r)
 	})
 }

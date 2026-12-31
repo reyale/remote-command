@@ -59,6 +59,8 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl web                    show the website's addresses
   agentctl web password           set its password, which turns it on
   agentctl web off
+  agentctl token add | rm NAME    let a program, such as a scheduler, use the REST API
+  agentctl token ls
   agentctl notify                 show where notifications go
   agentctl notify URL [--token]   send them to an ntfy topic, for all linked hosts;
                                   without a topic in the URL, a secret one is made up
@@ -116,6 +118,8 @@ func run(args []string) error {
 		return clusterCmd(c, rest)
 	case "notify":
 		return notify(c, rest)
+	case "token":
+		return token(c, rest)
 	case "web":
 		return web(c, rest)
 	case "image":
@@ -907,6 +911,38 @@ func web(c *api.Client, args []string) error {
 	fmt.Println("Root certificate fingerprint (SHA-256), to compare before trusting it on a phone:")
 	fmt.Println(" ", s.Fingerprint)
 	return nil
+}
+
+func token(c *api.Client, args []string) error {
+	switch {
+	case len(args) == 2 && args[0] == "add":
+		var t api.NewToken
+		if err := c.Do("POST", "/v1/tokens", api.TokenRequest{Name: args[1]}, &t); err != nil {
+			return err
+		}
+		fmt.Println(t.Token)
+		fmt.Fprintln(os.Stderr, "It is shown only now. It can see agents, turn them on and off, and give them work, here and on linked hosts.")
+		var s api.WebStatus
+		if c.Do("GET", "/v1/web", nil, &s) == nil && !s.On {
+			fmt.Fprintln(os.Stderr, "It works once the website is on: agentctl web password")
+		}
+		return nil
+	case len(args) == 2 && args[0] == "rm":
+		return c.Do("DELETE", "/v1/tokens/"+url.PathEscape(args[1]), nil, nil)
+	case len(args) == 1 && args[0] == "ls":
+		var all []api.Token
+		if err := c.Do("GET", "/v1/tokens", nil, &all); err != nil {
+			return err
+		}
+		if len(all) == 0 {
+			fmt.Println("No tokens. Make one with: agentctl token add NAME")
+		}
+		for _, t := range all {
+			fmt.Printf("%s  made %s\n", t.Name, t.Made.Local().Format("2006-01-02 15:04"))
+		}
+		return nil
+	}
+	return errors.New("usage: agentctl token add NAME | rm NAME | ls")
 }
 
 // newPassword asks twice on a terminal, or reads one line from standard input.

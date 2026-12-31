@@ -77,6 +77,23 @@ type MoveStatus struct {
 type InputRequest struct {
 	Text string `json:"text,omitempty"`
 	Key  string `json:"key,omitempty"` // enter, escape, up, down, 1 to 4
+	// Unattended is for programs: the text is only typed if the agent has nothing
+	// else to do and asks nothing, and the reply comes once it has begun.
+	Unattended bool `json:"unattended,omitempty"`
+}
+
+// TokenRequest makes a token for a program, such as a scheduler.
+type TokenRequest struct {
+	Name string `json:"name"`
+}
+
+type NewToken struct {
+	Token string `json:"token"` // shown only once
+}
+
+type Token struct {
+	Name string    `json:"name"`
+	Made time.Time `json:"made"`
 }
 
 type InputReply struct {

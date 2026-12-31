@@ -129,6 +129,12 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if out, err := x.Input(ctx, "a", api.InputRequest{Text: "hello"}); err != nil || !out.Entered {
 		t.Errorf("%+v %v", out, err)
 	}
+	// Work from a program that is done before the daemon sees that it began.
+	until(t, "it shows as done", 15*time.Second, func() bool { return get().Activity == api.ActivityDone })
+	go x.box.exec(ctx, "a", "", "sh", "-c", "sleep 3; echo working > /run/agentctl/activity; echo done > /run/agentctl/activity")
+	if _, err := x.Input(ctx, "a", api.InputRequest{Text: "hello", Unattended: true}); err != nil {
+		t.Errorf("quick work: %v", err)
+	}
 
 	// Limits change without a restart where the cluster can do that.
 	pid := sh("cat /proc/1/stat | cut -d' ' -f22")

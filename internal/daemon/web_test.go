@@ -264,3 +264,70 @@ func TestPrivateAddresses(t *testing.T) {
 		}
 	}
 }
+
+func TestTokens(t *testing.T) {
+	w, url, client := site(t)
+	tok, err := w.d.tokens.add("nightly")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.d.tokens.add("nightly"); err == nil {
+		t.Error("two tokens of one name")
+	}
+	if b, _ := os.ReadFile(w.d.tokens.path); strings.Contains(string(b), tok.Token) {
+		t.Error("the token itself is kept")
+	}
+	agent := "/v1/hosts/magus/agents/a"
+	auth := []string{"Authorization", "Bearer " + tok.Token}
+	for _, x := range []struct {
+		method, path, body string
+		code               int
+		says               string
+	}{
+		{"GET", "/v1/all", "", 200, `"name":"magus"`},
+		{"GET", "/v1/hosts/magus/events", "", 200, "[]"},
+		{"GET", agent, "", 400, "no agent"}, // these get as far as looking for it
+		{"PUT", agent + "/state", `{"state":"on"}`, 400, "no agent"},
+		{"POST", agent + "/restart", "", 400, "no agent"},
+		{"POST", agent + "/input", `{"text":"hi"}`, 400, "no agent"},
+		{"POST", agent + "/input", `{"key":"enter"}`, 400, "not press keys"},
+		{"GET", agent + "/logs", "", 403, ""}, {"POST", agent + "/purge", "{}", 403, ""}, {"DELETE", agent, "", 403, ""},
+		{"POST", agent + "/move", "{}", 403, ""}, {"POST", agent + "/create", "{}", 403, ""}, {"PUT", agent + "/limits", "{}", 403, ""},
+		{"PUT", "/v1/notify/skip", "{}", 403, ""}, {"GET", "/v1/notify", "", 403, ""}, {"GET", "/v1/tokens", "", 403, ""}, {"POST", "/v1/tokens", "{}", 403, ""},
+	} {
+		if code, body := send(t, client(), x.method, url+x.path, x.body, auth...); code != x.code || !strings.Contains(body, x.says) {
+			t.Errorf("%s %s: %d %s", x.method, x.path, code, body)
+		}
+	}
+	// Signing in to the website gives no way to make tokens, nor to pass off a bad one.
+	c := client()
+	signIn(t, c, url, testPassword)
+	if code, _ := send(t, c, "POST", url+"/v1/tokens", `{"name":"x"}`); code != 404 && code != 405 {
+		t.Errorf("made a token from the website: %d", code)
+	}
+	for _, bad := range []string{"Bearer " + tok.Token + "x", "Bearer ", "Basic x", "Bearer agentctl_"} {
+		if code, _ := send(t, c, "GET", url+"/v1/all", "", "Authorization", bad); code != 401 {
+			t.Errorf("%q: %d", bad, code)
+		}
+	}
+	if again, err := openTokens(w.d.cfg.Home); err != nil || !again.valid(tok.Token) {
+		t.Errorf("forgotten after a restart: %v", err)
+	}
+	if err := w.d.tokens.remove("nightly"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := send(t, client(), "GET", url+"/v1/all", "", auth...); code != 401 {
+		t.Errorf("a deleted token still works: %d", code)
+	}
+}
+
+func TestIdle(t *testing.T) {
+	for word, ok := range map[string]bool{"ready": true, "done": true, "error": true, "working": false, "waiting": false, "unanswered": false, "": false} {
+		if err := idle(record{Name: "a", Type: "claude"}, word); (err == nil) != ok {
+			t.Errorf("%q: %v", word, err)
+		}
+	}
+	if idle(record{Name: "a", Type: "codex"}, "ready") == nil {
+		t.Error("codex reports nothing")
+	}
+}

@@ -545,7 +545,34 @@ func TestRealClaudeActivity(t *testing.T) {
 			t.Logf("screen:\n%s", screen())
 		}
 	}()
+	// As a scheduler would: work at the very moment the agent is ready, then its
+	// state must be about that work.
+	work := func(s string) error {
+		_, err := d.Input(t.Context(), "a", api.InputRequest{Text: s, Unattended: true})
+		return err
+	}
+	if err := work("too early"); err == nil {
+		t.Error("gave work to an agent that is not ready")
+	}
 	is("started", "ready", 20*time.Second)
+	if err := work("hello from a scheduler"); err != nil {
+		t.Fatalf("work right after the start: %v", err)
+	}
+	is("the first work", "done", 15*time.Second)
+	if err := work("please wait"); err != nil {
+		t.Fatal(err)
+	}
+	if w := d.activity(r); w != "working" {
+		t.Errorf("right after giving it more work: %q", w)
+	}
+	if err := work("and this"); err == nil || !strings.Contains(err.Error(), "still working") {
+		t.Errorf("work for a busy agent: %v", err)
+	}
+	if _, err := d.Input(t.Context(), "a", api.InputRequest{Key: "escape"}); err != nil {
+		t.Fatal(err)
+	}
+	is("interrupted", "ready", 5*time.Second)
+	sh(t, "docker", "exec", c, "tmux", "send-keys", "-t", "main", "C-u")
 	eventually(t, "the input box is there", 20*time.Second, func() bool { return strings.Contains(screen(), "? for shortcuts") })
 	if a, err := d.Get(t.Context(), "a"); err != nil || a.Activity != api.ActivityReady {
 		t.Errorf("%+v %v", a, err)
@@ -571,6 +598,9 @@ func TestRealClaudeActivity(t *testing.T) {
 
 	say("please run it")
 	is("a prompt", "waiting", 5*time.Second)
+	if err := work("go on"); err == nil || !strings.Contains(err.Error(), "waiting for an answer") || strings.Contains(screen(), "go on") {
+		t.Errorf("work at a prompt: %v", err)
+	}
 	if got, err := d.Input(t.Context(), "a", api.InputRequest{Text: "no, stop"}); err != nil || got.Entered {
 		t.Errorf("text at a prompt: %+v %v", got, err)
 	}

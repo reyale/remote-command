@@ -200,6 +200,43 @@ Browsers warn about its certificate until you install the host's root
 certificate, which the sign-in page links to. Compare its fingerprint with
 `agentctl web` first. It can only vouch for private addresses and local names.
 
+## For schedulers and other programs
+
+agentctl has no scheduler. One can use the REST API of any host to reach the agents on
+all linked hosts and clusters. The website must be on. Make a token on that host:
+
+```
+agentctl token add nightly       # prints it once; agentctl token rm nightly ends it
+```
+
+| Call, under `https://HOST.local:7443` | |
+| --- | --- |
+| `GET /v1/all` | every host and cluster with its agents; other hosts can lag a little |
+| `GET /v1/hosts/HOST/agents/NAME` | one agent as it is now |
+| `PUT /v1/hosts/HOST/agents/NAME/state` | `{"state":"on"}` or `{"state":"off"}` |
+| `POST /v1/hosts/HOST/agents/NAME/restart` | |
+| `POST /v1/hosts/HOST/agents/NAME/input` | `{"text":"Update the dependencies"}` gives it work |
+| `GET /v1/hosts/HOST/events` | what its agents finished, asked or ran into |
+
+HOST in a path is a host's or cluster's name. Send the token as `Authorization: Bearer
+TOKEN`. An error has another status than 200 and says why in `error`.
+
+```
+curl https://magus.local:7443/agentctl-root.crt -k -o root.crt   # compare with agentctl web
+curl --cacert root.crt -H "Authorization: Bearer $TOKEN" \
+  -d '{"text":"Update the dependencies and run the tests"}' \
+  https://magus.local:7443/v1/hosts/magus/agents/blog/input
+```
+
+Turning an agent on returns before it is ready: ask for the agent until its `activity` is
+`ready`. Work is only taken by a Claude agent that is `ready`, `done` or `stopped by an
+error`, and the call returns once it has begun. Then ask until `activity` is `done`,
+`stopped by an error` or `waiting for you`.
+
+A token cannot answer an agent's prompts, read its screen, or add, move or delete
+agents. But it can tell them what to do, so keep it as safe as a password. A new website
+password does not end it.
+
 ## Other hosts
 
 `agentctl hosts` lists the machines running agentctl on your local network. To

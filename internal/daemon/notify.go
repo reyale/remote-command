@@ -91,9 +91,9 @@ func (n *notifier) eventsPath() string { return filepath.Join(n.d.cfg.Home, "eve
 func (n *notifier) recent() []api.Event {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	out := slices.Clone(n.events)
+	out := append([]api.Event{}, n.events...) // not nil, which would be null in JSON
 	slices.Reverse(out)
-	return slices.Concat([]api.Event{}, out)
+	return out
 }
 
 func (n *notifier) settings() api.NotifySettings {

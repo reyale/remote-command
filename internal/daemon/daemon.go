@@ -83,6 +83,7 @@ type Daemon struct {
 	found    *discovery
 	links    *links
 	notify   *notifier
+	tokens   *tokens
 	sampler  *sampler
 	recipes  *recipes
 	box      engine
@@ -130,6 +131,9 @@ func New(cfg Config) (*Daemon, error) {
 	d.recipes.gone = d.dropImage
 	if d.notify, err = openNotifier(d); err != nil {
 		return nil, fmt.Errorf("reading the notification settings: %w", err)
+	}
+	if d.tokens, err = openTokens(cfg.Home); err != nil {
+		return nil, err
 	}
 	if d.web, err = openWebsite(d); err != nil {
 		return nil, fmt.Errorf("reading the website settings: %w", err)
