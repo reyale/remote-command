@@ -316,7 +316,7 @@ func doctor(c *api.Client) error {
 			fs = []api.Finding{{Text: "Could not check: " + err.Error()}}
 		}
 		if h.Outdated {
-			fs = append(fs, api.Finding{Text: "It runs an older agentctl than another linked host: " + cmp.Or(h.Version.Build, "unknown"),
+			fs = append(fs, api.Finding{Text: "It is behind: another linked host runs a newer agentctl than its " + cmp.Or(h.Version.Build, "unknown"),
 				Fix: "install the newer agentctl there, then: systemctl --user restart agentctl"})
 		}
 		for _, f := range fs {
@@ -750,7 +750,7 @@ func version(h api.Node) string {
 	}
 	s := cmp.Or(h.Version.Build, "unknown")
 	if h.Outdated {
-		s += ", older"
+		s += ", behind"
 	}
 	return s
 }

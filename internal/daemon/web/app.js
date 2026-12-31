@@ -73,6 +73,16 @@ function place(list, el, i) {
   if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
 }
 
+const isIncompatible = (h) => h.status === "incompatible";
+
+// versionOf says which agentctl a host runs, and the newest one if it is behind.
+function versionOf(h) {
+  if (!h.version) return "";
+  const name = (v) => (v.build || "version unknown") + (nodes.some(isIncompatible) ? ` (protocol ${v.protocol})` : "");
+  const newest = h.outdated && nodes.filter((x) => x.version && !x.outdated)[0];
+  return `agentctl ${name(h.version)}${newest ? `, newest is ${name(newest.version)}` : ""}`;
+}
+
 function render(list) {
   nodes = list;
   const all = nodes.flatMap((h) =>
@@ -98,9 +108,12 @@ function render(list) {
     g.node = h;
     const live = h.self || h.status === "online";
     foldable(g, `node ${h.id}`, h.name);
-    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status) + (h.outdated ? " · update available" : "");
+    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status) + (h.outdated && live ? " · behind" : "");
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : h.outdated ? "warn" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
+    const version = g.querySelector(".version");
+    version.hidden = !h.outdated && !isIncompatible(h);
+    if (version.textContent !== versionOf(h)) version.textContent = versionOf(h);
     const m = live && h.metrics;
     const load = g.querySelector(".load");
     load.hidden = !m;
@@ -533,14 +546,15 @@ $("push-kinds").onchange = () =>
 
 function renderHealth(all) {
   const isLive = (h) => h.self || h.status === "online";
-  const wrong = (h) => (h.error ? [h.error] : isLive(h) ? ((h.metrics || {}).conditions || []).map((c) => pressure[c] || c) : []);
+  const blocked = (h) => `Nothing can be done with it from ${host.name} until ${h.outdated ? h.name : host.name} is updated`;
+  const wrong = (h) => (h.error ? [h.error] : isIncompatible(h) ? [blocked(h)] : isLive(h) ? ((h.metrics || {}).conditions || []).map((c) => pressure[c] || c) : []);
   const bad = nodes.filter((h) => wrong(h).length).length;
-  const off = nodes.filter((h) => !isLive(h)).length;
-  const old = nodes.filter((h) => h.outdated).length; // of agentctl; not known of hosts that are off
+  const off = nodes.filter((h) => !isLive(h) && !isIncompatible(h)).length;
+  const old = nodes.filter((h) => h.outdated && isLive(h)).length; // not known of hosts that are off
   $("unwell").hidden = !bad;
   $("unwell").textContent = bad;
   $("unwell").setAttribute("aria-label", `${bad} with a problem`);
-  $("verdict").textContent = (bad ? `${bad} of ${nodes.length} need${bad === 1 ? "s" : ""} attention` : old ? "" : off ? "Everything that is online is fine" : "Everything is fine") + (old ? `${bad ? " · " : ""}${old} host${old === 1 ? " needs" : "s need"} an update` : "") + (off ? ` · ${off} offline` : "");
+  $("verdict").textContent = (bad ? `${bad} of ${nodes.length} need${bad === 1 ? "s" : ""} attention` : old ? "" : off ? "Everything that is online is fine" : "Everything is fine") + (old ? `${bad ? " · " : ""}${old} host${old === 1 ? " is" : "s are"} behind` : "") + (off ? ` · ${off} offline` : "");
   const list = $("health");
   while (list.children.length > nodes.length) list.lastChild.remove();
   nodes.forEach((h, i) => {
@@ -553,7 +567,7 @@ function renderHealth(all) {
     if (link.textContent !== h.name) link.textContent = h.name;
     link.href = `#node/${encodeURIComponent(h.target || h.id)}`;
     el.querySelector(".state").className = `state ${problems.length ? "bad" : h.outdated ? "warn" : live ? "good" : ""}`;
-    el.querySelector(".state span").textContent = problems.length ? "needs attention" : !live ? h.status : h.outdated ? "update available" : "healthy";
+    el.querySelector(".state span").textContent = isIncompatible(h) ? h.status : problems.length ? "needs attention" : !live ? h.status : h.outdated ? "behind" : "healthy";
     el.querySelector(".wrong").textContent = problems.join(" · ");
     el.querySelector(".wrong").hidden = !problems.length;
     el.querySelector(".meters").hidden = !m;
@@ -578,9 +592,9 @@ function renderHealth(all) {
     const up = h.agents.filter((a) => a.state === "running").length;
     const facts = [h.kind === "k8s" ? `Kubernetes cluster${h.via ? ` on ${h.via}` : ""}` : h.self ? "This host" : "Linked host"];
     facts.push(h.agents.length ? (live ? `${up} of ${h.agents.length} agents running` : `${h.agents.length} agent${h.agents.length === 1 ? "" : "s"}`) : "no agents");
-    if (h.version) facts.push(h.version.build ? `agentctl ${h.version.build}` : "unknown agentctl version");
+    if (h.version) facts.push(versionOf(h));
     const last = new Date(h.last_seen);
-    if (!live && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
+    if (!live && !isIncompatible(h) && last.getFullYear() > 2000) facts.push(`last seen ${ago(last)}`);
     el.querySelector(".count").textContent = facts.join(" · ");
     const using = all
       .filter((a) => a.nodeID === h.id && live && (a.used_memory_mb || a.state === "moving"))

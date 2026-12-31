@@ -248,7 +248,7 @@ work with.
 
 | If the other host | Then |
 | --- | --- |
-| runs another build of the same or a compatible protocol | all works. A host behind the newest one online is marked as older in `agentctl nodes` and `agentctl doctor`, and with "update available" on the website |
+| runs another build of the same or a compatible protocol | all works. A host behind the newest one online is shown as "behind" in `agentctl nodes`, `agentctl doctor` and on the website, with its version. Nothing is blocked |
 | lacks a call, since it is older | the call fails, nothing is changed, and you are told which host to update |
 | speaks a protocol that is too old or too new | it is shown as `incompatible`. Neither sends the other commands or takes over its settings, until the older one is updated |
 
