@@ -262,7 +262,7 @@ func (c *cluster) contact(ctx context.Context, err error) {
 func (c *cluster) host() api.Host {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	h := api.Host{ID: "k8s-" + c.cfg.Name, Name: c.cfg.Name, Address: c.cfg.Context, Linked: true, Kind: "k8s", Status: "connecting", LastSeen: c.seen}
+	h := api.Host{ID: "k8s-" + c.cfg.Name, Target: c.d.links.id() + "/" + c.cfg.Name, Name: c.cfg.Name, Address: c.cfg.Context, Linked: true, Kind: "k8s", Status: "connecting", LastSeen: c.seen}
 	if c.cfg.Found {
 		h.Address = "on " + c.d.links.d.host // the context says little
 	}
@@ -480,7 +480,7 @@ func (c *cluster) stop(ctx context.Context, name string) error {
 			log.Printf("%s: keeping its output: %v", c.d.label(name), err)
 		}
 	}
-	if _, err := c.do(ctx, "scale", "statefulset", c.set(name), "--replicas=0"); missing(err) {
+	if _, err := c.do(ctx, "scale", "statefulset", c.set(name), "--replicas=0"); missing(err) || err != nil && strings.Contains(err.Error(), "no objects passed to scale") {
 		return nil
 	} else if err != nil {
 		return err

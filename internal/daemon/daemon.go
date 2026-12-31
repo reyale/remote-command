@@ -94,6 +94,7 @@ type Daemon struct {
 	locks map[string]*sync.Mutex
 
 	signIns map[string]*signInJob // guarded by mu
+	moves   map[string]*moveJob   // the same
 }
 
 // userError is a mistake by the caller, not a fault in the daemon.
@@ -163,6 +164,9 @@ func (d *Daemon) agent(name string) (record, error) {
 	if !ok || r.Removed {
 		return record{}, badf("no agent called %q", name)
 	}
+	if r.Moving {
+		return record{}, badf("%s is being moved; wait for that to end", name)
+	}
 	return r, nil
 }
 
@@ -204,6 +208,12 @@ func (d *Daemon) view(r record, cs map[string]container) api.Agent {
 	} else if a.State == "stopped outside agentctl" && failed {
 		a.State = "image build failed"
 	}
+	if s := d.moveNote(r.Name); s != "" {
+		a.Note = s
+	}
+	if r.Moving {
+		a.State = "moving"
+	}
 	if a.State == "running" {
 		a.Activity = activities[d.activity(r)]
 		u := d.sampler.agent(r.Name)
@@ -226,9 +236,9 @@ func (d *Daemon) List(ctx context.Context) ([]api.Agent, error) {
 }
 
 func (d *Daemon) Get(ctx context.Context, name string) (api.Agent, error) {
-	r, err := d.agent(name)
-	if err != nil {
-		return api.Agent{}, err
+	r, ok := d.store.get(name)
+	if !ok || r.Removed {
+		return api.Agent{}, badf("no agent called %q", name)
 	}
 	cs, err := d.containers(ctx)
 	if err != nil {
@@ -664,6 +674,8 @@ func (d *Daemon) reconcile(ctx context.Context) error {
 		up := ok && c.up()
 		var err error
 		switch {
+		case r.Moving: // the daemon stopped half way
+			err = d.unmove(r.Name)
 		case r.On && !r.Failed && (!ok || c.State.Status == "created"):
 			err = d.SetState(ctx, r.Name, "on")
 		case !r.On && up:

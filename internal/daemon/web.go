@@ -423,6 +423,7 @@ var webCalls = []string{
 	"POST /v1/hosts/{host}/images/{image}/build",
 	"GET /v1/hosts/{host}/images/{image}/log",
 	"PUT /v1/hosts/{host}/agents/{name}/image",
+	"POST /v1/hosts/{host}/agents/{name}/move",
 	"POST /v1/hosts/{host}/agents/{name}/create",
 	"GET /v1/hosts/{host}/agents/{name}/signin",
 	"POST /v1/hosts/{host}/agents/{name}/signin",

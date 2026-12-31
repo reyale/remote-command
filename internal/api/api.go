@@ -51,6 +51,19 @@ const (
 	ActivityError   = "stopped by an error"
 )
 
+// MoveRequest names where an agent goes, by api.Host.Target.
+type MoveRequest struct {
+	Target string `json:"target"`
+}
+
+type MoveStatus struct {
+	State    string `json:"state"` // "working", "done" or "failed"
+	Message  string `json:"message"`
+	To       string `json:"to"`
+	CopiedMB int64  `json:"copied_mb"`
+	TotalMB  int64  `json:"total_mb"`
+}
+
 // InputRequest is text to type into an agent's terminal, or one key to press.
 type InputRequest struct {
 	Text string `json:"text,omitempty"`
@@ -198,6 +211,7 @@ type WebStatus struct {
 // it is only what the other host claims.
 type Host struct {
 	ID       string    `json:"id"`
+	Target   string    `json:"target,omitempty"` // what to give as MoveRequest.Target; the same on every host
 	Name     string    `json:"name"`
 	Address  string    `json:"address"`
 	Port     int       `json:"port"` // HTTPS port, 0 if it has none

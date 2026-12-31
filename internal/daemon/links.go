@@ -804,7 +804,7 @@ func (l *links) hosts() []api.Host {
 	var out []api.Host
 	for _, h := range l.known() {
 		b, fresh := l.d.found.get(h.ID)
-		x := api.Host{ID: h.ID, Name: h.Name, Address: h.Addr, Port: h.Port, Linked: true, Status: "connecting"}
+		x := api.Host{ID: h.ID, Target: h.ID, Name: h.Name, Address: h.Addr, Port: h.Port, Linked: true, Status: "connecting"}
 		l.mu.Lock()
 		if c := l.contacts[h.ID]; c != nil {
 			x.Status, x.LastSeen, x.Metrics = c.status, c.last, c.metrics
@@ -1039,13 +1039,18 @@ var peerCalls = [][2]string{
 	{"GET", ""}, {"DELETE", ""}, {"PUT", "/state"}, {"POST", "/restart"}, {"PUT", "/limits"}, {"GET", "/logs"},
 	{"GET", "/purge"}, {"POST", "/purge"}, {"GET", "/sessions"}, {"PUT", "/session"}, {"POST", "/input"}, {"PUT", "/image"},
 	{"POST", "/create"}, {"GET", "/signin"}, {"POST", "/signin"}, {"DELETE", "/signin"}, {"POST", "/signin/code"},
+	{"POST", "/move"}, {"GET", "/move"},
 }
+
+// moveCalls are what the host that an agent leaves asks of the one it goes to.
+var moveCalls = [][2]string{{"POST", "/expect"}, {"POST", "/receive"}}
 
 // peerHandler serves linked hosts.
 func (l *links) peerHandler() http.Handler {
 	own := l.d.Handler()
 	m := http.NewServeMux()
-	for _, x := range peerCalls {
+	agentCalls := slices.Concat(peerCalls, moveCalls)
+	for _, x := range agentCalls {
 		m.Handle(x[0]+" /v1/agents/{name}"+x[1], own)
 	}
 	m.HandleFunc("POST /v1/peer/check", func(w http.ResponseWriter, r *http.Request) {
@@ -1089,7 +1094,7 @@ func (l *links) peerHandler() http.Handler {
 	theirs := l.d.clusters.route(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, badf("%s has no such cluster", l.d.host))
 	}), true)
-	for _, x := range peerCalls {
+	for _, x := range agentCalls {
 		m.Handle(x[0]+" /v1/hosts/{host}/agents/{name}"+x[1], theirs)
 	}
 	for _, x := range append(slices.Clone(hostCalls), [2]string{"GET", "/origin"}) {

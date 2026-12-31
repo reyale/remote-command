@@ -6,6 +6,7 @@ const cards = new Map(); // agent key -> list item
 const busy = new Map(); // agent key -> what is happening
 const problems = new Map(); // agent key -> last error
 let host = null;
+let places = []; // hosts and clusters, as last listed
 let timer = 0;
 let epoch = 0; // drops replies that were overtaken by a change or sign-out
 
@@ -49,6 +50,7 @@ const looks = {
   "stopped outside agentctl": "warn",
   "started outside agentctl": "warn",
   starting: "warn",
+  moving: "warn",
   "building image": "warn",
   "image build failed": "bad",
 };
@@ -71,6 +73,7 @@ function place(list, el, i) {
 }
 
 function render(hosts) {
+  places = hosts;
   const all = hosts.flatMap((h) =>
     h.agents.map((a) => ({ ...a, key: `${h.id}/${a.name}`, hostID: h.id, hostName: h.name, hostSelf: h.self, hostKind: h.kind, live: h.self || h.status === "online", hostMemory: h.memory_mb, hostCPUs: h.cpus })),
   );
@@ -155,12 +158,13 @@ function renderAgents(list, agents) {
       el.querySelector(".logs").onclick = () => openScreen(el.agent);
       el.querySelector(".limits").onclick = () => openLimits(el.agent);
       el.querySelector(".talks").onclick = () => openTalks(el.agent);
+      el.querySelector(".move").onclick = () => openMove(el.agent);
       cards.set(a.key, el);
     }
     place(list, el, i);
     el.agent = a;
     foldable(el, `agent ${a.key}`, a.name);
-    const doing = busy.get(a.key);
+    const doing = busy.get(a.key) || (a.state === "moving" ? "moving…" : "");
     const up = isUp(a);
     const set = (sel, text) => {
       const n = el.querySelector(sel);
@@ -189,7 +193,9 @@ function renderAgents(list, agents) {
     el.querySelector(".limits").disabled = !a.live || !!doing || !a.memory_mb;
     el.querySelector(".talks").hidden = a.type !== "claude";
     el.querySelector(".talks").disabled = !a.live || !!doing || !a.auth;
-    el.querySelector(".logs").disabled = !a.live || !a.auth;
+    el.querySelector(".logs").disabled = !a.live || !a.auth || a.state === "moving";
+    el.querySelector(".move").hidden = a.type !== "claude" || !elsewhere(a).length;
+    el.querySelector(".move").disabled = !a.live || !!doing || !a.auth;
   });
 }
 
@@ -427,6 +433,35 @@ $("limits-form").onsubmit = async (e) => {
     if (err instanceof SignedOut) return showLogin();
     $("limits-error").textContent = err.message;
   }
+};
+
+// elsewhere lists where an agent could go.
+const elsewhere = (a) => places.filter((h) => h.target && h.id !== a.hostID && (h.self || h.status === "online"));
+
+let moving = null;
+function openMove(a) {
+  moving = a;
+  $("move-title").textContent = `Move ${title(a)}`;
+  $("move-to").replaceChildren(...elsewhere(a).map((h) => new Option(h.kind === "k8s" ? `${h.name} (cluster)` : h.name, h.target)));
+  $("move-error").textContent = "";
+  $("move-ok").disabled = false;
+  $("move").showModal();
+}
+$("move-cancel").onclick = () => $("move").close();
+$("move-form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("move-error").textContent = "";
+  $("move-ok").disabled = true;
+  try {
+    await call("POST", agentPath(moving, "move"), { target: $("move-to").value });
+    problems.delete(moving.key);
+    $("move").close();
+    refresh();
+  } catch (err) {
+    if (err instanceof SignedOut) return showLogin();
+    $("move-error").textContent = err.message;
+  }
+  $("move-ok").disabled = false;
 };
 
 let adding = 0; // counts openings of the dialog, so that late replies are dropped

@@ -73,6 +73,7 @@
         <button class="logs">Screen</button>
         <button class="limits">Settings</button>
         <button class="talks">Conversations</button>
+        <button class="move">Move</button>
       </div>
     </div>
   </li>
@@ -99,6 +100,17 @@
     <p class="hint">A new image is used from the next restart.</p>
     <p class="error" id="limits-error" role="alert"></p>
     <div class="buttons"><button type="button" id="limits-cancel">Cancel</button><button class="primary">Save</button></div>
+  </form>
+</dialog>
+
+<dialog id="move" aria-labelledby="move-title">
+  <form id="move-form">
+    <h2 id="move-title"></h2>
+    <label for="move-to">Move to</label>
+    <select id="move-to" required></select>
+    <p class="hint">Its login, conversations and files go with it. It is off while they are copied, and anything it is doing now is interrupted. The old copy is kept, turned off.</p>
+    <p class="error" id="move-error" role="alert"></p>
+    <div class="buttons"><button type="button" id="move-cancel">Cancel</button><button class="primary" id="move-ok">Move</button></div>
   </form>
 </dialog>
 

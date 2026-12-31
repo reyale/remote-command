@@ -42,6 +42,8 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl sessions NAME          list its conversations
   agentctl resume NAME ID         go back to one (these three: Claude only)
   agentctl set NAME [--memory 12g] [--cpus 6] [--image NAME]
+  agentctl migrate NAME HOST      move it to another host or a cluster, with its login,
+                                  conversations and files
   agentctl remove NAME            keeps its login, conversations and files
   agentctl remove NAME --purge    deletes them too, after asking
   agentctl doctor                 look for problems on all linked hosts
@@ -121,7 +123,7 @@ func run(args []string) error {
 	}
 	verbs := map[string]func(*api.Client, string, []string) error{
 		"add": add, "setup": setup, "attach": attach, "logs": logs, "set": set, "remove": remove,
-		"new": newSession, "fetch": fetch, "sessions": sessions, "resume": resume,
+		"new": newSession, "fetch": fetch, "migrate": migrate, "sessions": sessions, "resume": resume,
 		"on":      starting(change("PUT", "state", api.StateRequest{State: "on"}, "is on")),
 		"off":     change("PUT", "state", api.StateRequest{State: "off"}, "is off"),
 		"restart": starting(change("POST", "restart", nil, "restarted")),

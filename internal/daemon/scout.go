@@ -366,7 +366,7 @@ func (l *links) clusters() []remote {
 				continue
 			}
 			r := remote{HostAgents: k, via: h, name: k.Name}
-			r.ID, r.Kind, r.Via, r.Self, r.Linked = h.ID+".k8s-"+k.Name, "k8s", h.Name, false, true
+			r.ID, r.Target, r.Kind, r.Via, r.Self, r.Linked = h.ID+".k8s-"+k.Name, h.ID+"/"+k.Name, "k8s", h.Name, false, true
 			if taken[k.Name] {
 				r.Name = h.Name + "." + k.Name
 			}

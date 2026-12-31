@@ -29,7 +29,10 @@ func until(t *testing.T, what string, limit time.Duration, ok func() bool) {
 	}
 }
 
-func TestAgentsLifeInACluster(t *testing.T) {
+// realCluster makes a daemon with a cluster called k, with the source of a
+// repository to clone. Its image "fake" has stand-ins for the vendor CLIs.
+func realCluster(t *testing.T) (d, x *Daemon, src string) {
+	t.Helper()
 	kubeconfig := os.Getenv("KUBECONFIG")
 	if kubeconfig == "" {
 		t.Skip("KUBECONFIG is not set")
@@ -38,12 +41,13 @@ func TestAgentsLifeInACluster(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 	ctx := t.Context()
-	d := newDaemon(t)
+	d = newDaemon(t)
 	d.cfg.Repos = t.TempDir()
 	d.clusters.ctx = ctx
 	id := strings.ToLower(rand.Text()[:8])
+	d.cfg.Prefix, d.cfg.Owner = "agentctl-ktest-"+id+"-", "ktest-"+id
 	d.cfg.Images = "agentctl-ktest-" + id + "/"
-	src := source(t, d.cfg.Repos)
+	src = source(t, d.cfg.Repos)
 	if err := d.recipes.edit("fake", "FROM agentctl/test:latest\n", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +56,7 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if _, err := d.clusters.add(ctx, api.ClusterRequest{Name: "k", Kubeconfig: kubeconfig, Namespace: ns, StorageGB: 1}); err != nil {
 		t.Fatal(err)
 	}
-	x := d.clusters.find("k")
+	x = d.clusters.find("k")
 	c := x.cluster
 	t.Cleanup(func() {
 		for _, stop := range d.clusters.stop {
@@ -60,6 +64,13 @@ func TestAgentsLifeInACluster(t *testing.T) {
 		}
 		exec.Command(c.kubectl, "--kubeconfig="+kubeconfig, "delete", "namespace", ns).Run()
 	})
+	return d, x, src
+}
+
+func TestAgentsLifeInACluster(t *testing.T) {
+	t.Parallel()
+	d, x, src := realCluster(t)
+	ctx, c := t.Context(), x.cluster
 	get := func() api.Agent {
 		t.Helper()
 		a, err := x.Get(ctx, "a")
@@ -197,4 +208,58 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if _, err := d.clusters.drop("k"); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestMoveInACluster(t *testing.T) { // from the host into it, and back
+	t.Parallel()
+	d, x, src := realCluster(t)
+	ctx := t.Context()
+	t.Cleanup(func() {
+		exec.Command("docker", "rm", "-f", d.cname("a")).Run()
+		exec.Command("docker", "volume", "rm", d.volume("a")).Run()
+	})
+	if err := d.Add(ctx, api.AddRequest{Name: "a", Type: "claude", Repo: src, Image: "fake", MemoryMB: 512, CPUs: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SignIn(ctx, "a", api.SignInRequest{Auth: api.AuthAPIKey, Key: "sk-test-key", Trust: true}); err != nil {
+		t.Fatal(err)
+	}
+	up := func(where *Daemon) bool {
+		a, err := where.Get(ctx, "a")
+		s, _ := where.box.exec(ctx, "a", "", "sh", "-c", "tmux capture-pane -p -t main")
+		return err == nil && a.State == "running" && strings.Contains(s, "ready")
+	}
+	until(t, "the host's agent runs", time.Minute, func() bool { return up(d) })
+	in := func(where *Daemon, script string) string {
+		t.Helper()
+		out, err := where.box.exec(ctx, "a", "", "sh", "-c", script)
+		if err != nil {
+			t.Fatal(err, out)
+		}
+		return strings.TrimSpace(out)
+	}
+	talk := in(d, `echo draft > "$AGENT_DIR/draft"; cat ~/.agentctl/session`)
+	move := func(from, to *Daemon, target string) {
+		t.Helper()
+		if err := from.Move(ctx, "a", target); err != nil {
+			t.Fatal(err)
+		}
+		until(t, "the move ends", 2*time.Minute, func() bool { s, _ := from.moveStatus("a"); return s.State != "working" })
+		if s, _ := from.moveStatus("a"); s.State != "done" {
+			t.Fatalf("%+v", s)
+		}
+		until(t, "it runs there", time.Minute, func() bool { return up(to) })
+		if got := in(to, `cat "$AGENT_DIR/draft" ~/.agentctl/session`); got != "draft\n"+talk {
+			t.Errorf("arrived with %q", got)
+		}
+		q, err := from.Doomed(ctx, "a")
+		if err == nil {
+			err = from.Purge(ctx, "a", q.Check)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(d, x, d.links.id()+"/k")
+	move(x, d, d.links.id())
 }

@@ -248,7 +248,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 		}
 		return out[i].ID < out[j].ID
 	})
-	self := api.Host{ID: hex.EncodeToString(s.id[:]), Name: s.d.host, Self: true, Status: "this host",
+	self := api.Host{ID: hex.EncodeToString(s.id[:]), Target: hex.EncodeToString(s.id[:]), Name: s.d.host, Self: true, Status: "this host",
 		Port: s.d.web.httpsPort(), Degraded: s.d.lowDisk(), LastSeen: now, Metrics: s.d.sampler.metrics()}
 	for _, ip := range hostIPs() {
 		if ip.To4() != nil && !ip.IsLoopback() {

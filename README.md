@@ -127,6 +127,25 @@ agentctl fetch k8s/blog             # in your own copy: brings in its commits
 
 To try it: `k3d cluster create test --registry-create test-registry`.
 
+## Moving an agent
+
+```sh
+agentctl migrate blog robo          # to a linked host
+agentctl migrate blog k8s           # to a cluster; back again: migrate k8s/blog magus
+```
+
+The website has a **Move** button for the same.
+
+- Its login, conversations and folder go with it, also work that is not committed. It
+  carries on with the conversation it had.
+- It is off while its files are copied, directly between the two hosts and encrypted. If
+  that fails, it is turned on again where it was.
+- The old copy stays, turned off, until you delete it with `agentctl remove NAME
+  --purge`. Do not turn both on: they share a login. An agent can only move back after
+  the old copy is deleted.
+- This works for Claude agents with a clone of their own. An agent that shares one of
+  your folders (`--dir`) stays where it is.
+
 To hear about it on your phone, use [ntfy](https://ntfy.sh):
 
 ```

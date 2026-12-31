@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -38,6 +39,11 @@ type engine interface {
 	inHome(ctx context.Context, r record, id string, write bool, stdin string, args ...string) (string, error)
 	inWork(ctx context.Context, r record, id, script string) (string, error)
 	deleteHome(ctx context.Context, name string) error
+
+	// For moving agents: stream runs a command in the agent's home or folder, and
+	// room makes empty ones for an agent that is new here.
+	stream(ctx context.Context, r record, id, part string, write bool, in io.Reader, out io.Writer, cmd ...string) error
+	room(ctx context.Context, r record, id string) error
 }
 
 var errLater = errors.New("the new limits apply from the next restart")

@@ -137,6 +137,9 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 	if !ok {
 		return badf("no agent called %q", name)
 	}
+	if r.Moving {
+		return badf("%s is being moved; wait for that to end", name)
+	}
 	// Turn it off first, so that it cannot add work from here on.
 	r.On, r.Failed = false, false
 	if err := d.store.put(r); err != nil {

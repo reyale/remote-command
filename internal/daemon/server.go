@@ -253,6 +253,32 @@ func (d *Daemon) Handler() http.Handler {
 		}
 		reply(w, nil, err)
 	})
+	m.HandleFunc("GET /v1/agents/{name}/move", func(w http.ResponseWriter, r *http.Request) {
+		v, err := d.MoveStatus(name(r))
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/move", func(w http.ResponseWriter, r *http.Request) {
+		q, err := decode[api.MoveRequest](r)
+		if err == nil {
+			err = d.Move(bg(r), name(r), q.Target)
+		}
+		reply(w, nil, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/expect", func(w http.ResponseWriter, r *http.Request) {
+		var v welcome
+		q, err := decode[luggage](r)
+		if err == nil {
+			v, err = d.Expect(bg(r), name(r), q)
+		}
+		reply(w, v, err)
+	})
+	m.HandleFunc("POST /v1/agents/{name}/receive", func(w http.ResponseWriter, r *http.Request) {
+		// The usual limits are far too short for this.
+		c, end := http.NewResponseController(w), time.Now().Add(moveLimit)
+		c.SetReadDeadline(end)
+		c.SetWriteDeadline(end)
+		reply(w, nil, d.Receive(r.Context(), name(r), r.Header.Get("Content-Type"), r.Body))
+	})
 	m.HandleFunc("POST /v1/agents/{name}/input", func(w http.ResponseWriter, r *http.Request) {
 		var v api.InputReply
 		q, err := decode[api.InputRequest](r)

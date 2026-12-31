@@ -26,6 +26,7 @@ type record struct {
 	CPUs     float64 `json:"cpus"`
 	On       bool    `json:"on"`
 	Failed   bool    `json:"failed,omitempty"`
+	Moving   bool    `json:"moving,omitempty"` // being copied elsewhere, so it must stay off
 	// Removed agents keep their record so that adding them again finds
 	// their login, conversations and files.
 	Removed bool `json:"removed,omitempty"`
