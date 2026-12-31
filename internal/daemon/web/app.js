@@ -93,7 +93,7 @@ function render(hosts) {
     place($("groups"), g, i);
     const live = h.self || h.status === "online";
     foldable(g, `host ${h.id}`, h.name);
-    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster · ${h.status}` : h.status);
+    g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status);
     g.querySelector(".state").className = `state ${h.error || !live ? "bad" : ""}`;
     g.querySelector(".agents").classList.toggle("old", !live);
     const m = live && h.metrics;
@@ -511,7 +511,7 @@ async function openAdd(host, agent) {
     // Repositories with the same name are told apart by their folder.
     const label = (r, i) => (names.filter((n) => n === names[i]).length > 1 ? `${names[i]} (${home(r.slice(0, r.lastIndexOf("/")))})` : names[i]);
     $("add-repo").replaceChildren(
-      group(`Repositories found on ${host.kind === "k8s" ? $("host").textContent : host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
+      group(`Repositories found on ${host.kind === "k8s" ? host.via || $("host").textContent : host.name}`, repos.map((r, i) => new Option(label(r, i), r))),
       group("Somewhere else", [new Option("Git address…", "")]),
     );
     $("add-repo").selectedIndex = 0;

@@ -185,7 +185,7 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if err != nil || p.Changes != 1 || p.CommitCount != 1 || !strings.Contains(p.Commits[0], "unfetched") {
 		t.Fatalf("%+v %v", p, err)
 	}
-	if err := d.clusters.drop("k"); err == nil {
+	if _, err := d.clusters.drop("k"); err == nil {
 		t.Error("forgot a cluster in use")
 	}
 	if err := x.Purge(ctx, "a", p.Check); err != nil {
@@ -194,7 +194,7 @@ func TestAgentsLifeInACluster(t *testing.T) {
 	if left, err := c.get(ctx, "statefulsets,pods,persistentvolumeclaims", "-o", "name"); err != nil || strings.TrimSpace(left) != "" {
 		t.Errorf("left behind: %s %v", left, err)
 	}
-	if err := d.clusters.drop("k"); err != nil {
+	if _, err := d.clusters.drop("k"); err != nil {
 		t.Error(err)
 	}
 }

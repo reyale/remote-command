@@ -177,7 +177,8 @@ func (d *Daemon) localHandler() http.Handler {
 		reply(w, v, err)
 	})
 	m.HandleFunc("DELETE /v1/clusters/{cluster}", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, nil, d.clusters.drop(r.PathValue("cluster")))
+		v, err := d.clusters.drop(r.PathValue("cluster"))
+		reply(w, v, err)
 	})
 	m.HandleFunc("GET /v1/web", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, d.web.Status(), nil)

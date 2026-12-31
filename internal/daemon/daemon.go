@@ -39,6 +39,8 @@ type Config struct {
 	Images    string // what the names of recipes' images start with
 	Repos     string // where the website looks for repositories to clone
 	Discovery string // multicast address for finding other hosts, or "off"
+
+	FindClusters bool // look for Kubernetes clusters on this host
 }
 
 func DefaultConfig(home string) (Config, error) {
@@ -47,6 +49,7 @@ func DefaultConfig(home string) (Config, error) {
 		return Config{}, err
 	}
 	c := Config{Home: home, CloneDir: filepath.Join(user, "agents"), Prefix: "agent-", Repos: user, Images: "agentctl/", WebAddr: DefaultWebAddr, Discovery: DefaultDiscovery}
+	c.FindClusters = os.Getenv("AGENTCTL_FIND_CLUSTERS") != "off"
 	if v := os.Getenv("AGENTCTL_CLONES"); v != "" {
 		c.CloneDir = v
 	}
@@ -296,6 +299,9 @@ func (d *Daemon) Add(ctx context.Context, q api.AddRequest) error {
 	case q.Repo != "" && d.cluster != nil:
 		if d.imageName(r.Image) == r.Image {
 			return badf("a cluster uses the standard image or one with a recipe; see: agentctl image ls")
+		}
+		if err := d.cluster.prepare(ctx); err != nil {
+			return err
 		}
 		r.Dir, r.Source = d.cluster.work(q.Name), q.Repo
 		if err := d.cluster.fetch(ctx, q.Repo, q.Name); err != nil {

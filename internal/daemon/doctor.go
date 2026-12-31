@@ -29,6 +29,11 @@ func (d *Daemon) Doctor(ctx context.Context) []api.Finding {
 		d.cluster.doctor(ctx, good, bad)
 		return out
 	}
+	d.clusters.mu.Lock()
+	if d.clusters.lacksKubectl {
+		bad("https://kubernetes.io/docs/tasks/tools/", "A Kubernetes cluster runs here, but agentctl needs kubectl to use it")
+	}
+	d.clusters.mu.Unlock()
 	v, err := docker(ctx, "info", "--format", "{{.ServerVersion}} {{.MemoryLimit}} {{.CPUCfsQuota}}")
 	up := err == nil
 	if f := strings.Fields(v); !up || len(f) != 3 {

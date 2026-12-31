@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -26,20 +28,28 @@ func clusterCmd(c *api.Client, args []string) error {
 			return err
 		}
 		if len(cs) == 0 {
-			fmt.Println("No clusters. Add one with: agentctl cluster add NAME")
+			fmt.Println("No clusters run on this host. Add one from elsewhere with: agentctl cluster add NAME")
 			return nil
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-		fmt.Fprintln(w, "NAME\tSTATUS\tCONTEXT\tNAMESPACE\tREGISTRY")
+		fmt.Fprintln(w, "NAME\tSTATUS\tADDED\tNAMESPACE\tREGISTRY")
 		for _, x := range cs {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", x.Name, x.Status, x.Context, x.Namespace, x.Registry)
+			added := "by hand"
+			if x.Found {
+				added = "found here"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", x.Name, x.Status, added, x.Namespace, cmp.Or(x.Registry, "none; see: agentctl cluster add -h"))
 		}
 		return w.Flush()
 	case cmd == "rm" && len(args) == 2:
-		if err := c.Do("DELETE", "/v1/clusters/"+url.PathEscape(args[1]), nil, nil); err != nil {
+		var v api.Cluster
+		if err := c.Do("DELETE", "/v1/clusters/"+url.PathEscape(args[1]), nil, &v); err != nil {
 			return err
 		}
 		fmt.Println(args[1], "is off the list. Its namespace and the images in its registry are still there.")
+		if v.Found {
+			fmt.Printf("It is not looked for any more; to have it back: agentctl cluster add %s\n", args[1])
+		}
 		return nil
 	case cmd == "add" && len(args) >= 2 && !strings.HasPrefix(args[1], "-"):
 		return clusterAdd(c, args[1], args[2:])
@@ -60,25 +70,23 @@ func clusterAdd(c *api.Client, name string, args []string) error {
 	if err := parse(f, args); err != nil {
 		return err
 	}
-	if q.Kubeconfig == "" {
+	var known []api.Cluster
+	if err := c.Do("GET", "/v1/clusters", nil, &known); err != nil {
+		return err
+	}
+	// A discovered one keeps its own kubeconfig unless told otherwise.
+	found := q.Context == "" && slices.ContainsFunc(known, func(k api.Cluster) bool { return k.Found && k.Name == name })
+	if q.Kubeconfig == "" && !found {
 		q.Kubeconfig = os.Getenv("KUBECONFIG")
 		if strings.Contains(q.Kubeconfig, string(filepath.ListSeparator)) {
 			return errors.New("KUBECONFIG names several files; choose one with --kubeconfig")
 		}
 	}
-	if q.Kubeconfig == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
+	if q.Kubeconfig != "" { // else the daemon knows what to use
+		var err error
+		if q.Kubeconfig, err = filepath.Abs(q.Kubeconfig); err != nil {
 			return err
 		}
-		q.Kubeconfig = filepath.Join(home, ".kube", "config")
-	}
-	var err error
-	if q.Kubeconfig, err = filepath.Abs(q.Kubeconfig); err != nil {
-		return err
-	}
-	if _, err := os.Stat(q.Kubeconfig); err != nil {
-		return err
 	}
 	var v api.Cluster
 	if err := c.Do("POST", "/v1/clusters", q, &v); err != nil {

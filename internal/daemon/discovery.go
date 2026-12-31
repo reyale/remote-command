@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -220,6 +221,10 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 	for _, h := range linked {
 		names[h.Name], ids[h.ID] = true, true
 	}
+	var theirs []api.Host
+	for _, k := range s.d.links.clusters() {
+		theirs = append(theirs, k.Host)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []api.Host
@@ -255,7 +260,7 @@ func (s *discovery) Hosts(now time.Time) []api.Host {
 	for _, k := range s.d.clusters.list() {
 		hosts = append(hosts, k.cluster.host())
 	}
-	return append(append(hosts, linked...), out...)
+	return slices.Concat(hosts, linked, theirs, out)
 }
 
 // lowDisk reports whether the disk with agentctl's files is nearly full.

@@ -91,18 +91,26 @@ is kept under a name such as `node-laptop`. Recipes are also plain files in
 
 ## Kubernetes
 
-A host can also run agents in a Kubernetes cluster. The cluster then shows up next to
-your hosts, on the website too.
+Agents can also run in a Kubernetes cluster. One that runs on a host with agentctl
+shows up by itself, next to your hosts, on the website and on linked hosts too.
 
 ```sh
-agentctl cluster add k8s            # the cluster kubectl uses, or --kubeconfig, --context
+agentctl hosts                      # lists clusters as well
 agentctl add k8s/blog --type claude --repo ~/dev/blog
 agentctl attach k8s/blog            # and on, off, logs, set, sessions, remove ...
 agentctl fetch k8s/blog             # in your own copy: brings in its commits
 ```
 
-- It needs `kubectl` on that host, and works through it. Only that host can use the
-  cluster; if it is off, agents in the cluster keep running.
+- **Found by itself:** clusters that k3d or k3s runs on the host, and those in
+  `~/.kube/config` with an address on that machine. agentctl only reads from them until
+  you add an agent. `agentctl cluster rm NAME` hides one, and
+  `AGENTCTL_FIND_CLUSTERS=off` turns looking off.
+- **Added by hand:** a cluster that runs elsewhere, or one that needs other settings:
+  `agentctl cluster add NAME`, with `--kubeconfig`, `--context` or `--registry`.
+  Without these it is the cluster that kubectl uses. For a cluster that was also found,
+  your settings count.
+- The host needs `kubectl`. Linked hosts reach the cluster through that host; if it is
+  off, agents in the cluster keep running but cannot be managed.
 - **Images** go through a registry. agentctl uses the one that the cluster advertises
   (the `local-registry-hosting` ConfigMap, as k3d makes), or `--registry ghcr.io/NAME`
   after a `docker login` there. If the registry is private, give the name of a secret

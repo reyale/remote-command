@@ -31,6 +31,9 @@ type clusters struct {
 	ctx  context.Context // set once the daemon runs
 	all  map[string]*Daemon
 	stop map[string]func()
+
+	hidden       []clusterConfig // discovered ones that the owner took off the list
+	lacksKubectl bool            // there is a cluster here, but no kubectl
 }
 
 func openClusters(d *Daemon) (*clusters, error) {
@@ -44,7 +47,9 @@ func openClusters(d *Daemon) (*clusters, error) {
 		err = json.Unmarshal(b, &list)
 	}
 	for _, c := range list {
-		if err == nil {
+		if c.Hidden {
+			s.hidden = append(s.hidden, c)
+		} else if err == nil {
 			s.all[c.Name], err = d.newCluster(c)
 		}
 	}
@@ -54,11 +59,14 @@ func openClusters(d *Daemon) (*clusters, error) {
 func (s *clusters) path() string { return filepath.Join(s.d.cfg.Home, "clusters.json") }
 
 func (s *clusters) save() error { // the caller holds mu
-	list := []clusterConfig{}
+	list := slices.Clone(s.hidden)
 	for _, x := range s.all {
 		list = append(list, x.cluster.cfg)
 	}
 	slices.SortFunc(list, func(a, b clusterConfig) int { return strings.Compare(a.Name, b.Name) })
+	if list == nil {
+		list = []clusterConfig{}
+	}
 	b, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
@@ -136,6 +144,9 @@ func (s *clusters) run(ctx context.Context) {
 	for _, x := range s.all {
 		s.begin(x)
 	}
+	if s.d.cfg.FindClusters {
+		go s.scout(ctx)
+	}
 }
 
 func (s *clusters) begin(x *Daemon) { // the caller holds mu
@@ -200,11 +211,35 @@ func (s *clusters) add(ctx context.Context, q api.ClusterRequest) (api.Cluster, 
 		return out, badf("that is not a name Kubernetes accepts")
 	case cc.StorageGB < 1 || cc.StorageGB > 10000:
 		return out, badf("storage is in GB for each agent, from 1 to 10000")
-	case !filepath.IsAbs(cc.Kubeconfig):
+	}
+	if cc.Kubeconfig == "" { // one that was discovered, or else what kubectl uses
+		s.mu.Lock()
+		known := slices.Clone(s.hidden)
+		if x := s.all[cc.Name]; x != nil {
+			known = append(known, x.cluster.cfg)
+		}
+		s.mu.Unlock()
+		for _, k := range known {
+			if k.Name == cc.Name && cc.Context == "" {
+				cc.Kubeconfig, cc.Context = k.Kubeconfig, k.Context
+			}
+		}
+		if cc.Kubeconfig == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return out, err
+			}
+			cc.Kubeconfig = filepath.Join(home, ".kube", "config")
+		}
+	}
+	if !filepath.IsAbs(cc.Kubeconfig) {
 		return out, badf("the kubeconfig must be a full path")
 	}
+	if _, err := os.Stat(cc.Kubeconfig); err != nil {
+		return out, badf("cannot read the kubeconfig: %v", err)
+	}
 	for _, h := range s.d.found.Hosts(time.Now()) {
-		if h.Name == cc.Name && (h.Self || h.Linked) {
+		if h.Name == cc.Name && h.Kind == "" && (h.Self || h.Linked) {
 			return out, badf("there is already a host called %q", cc.Name)
 		}
 	}
@@ -226,13 +261,12 @@ func (s *clusters) add(ctx context.Context, q api.ClusterRequest) (api.Cluster, 
 	if _, err := c.get(ctx, "--raw", "/version"); err != nil {
 		return out, badf("the cluster does not answer: %v", err)
 	}
+	c.cfg.UID, _ = c.identity(ctx) // not everyone may read it
 	if c.cfg.Push == "" {
-		if js, err := c.get(ctx, "configmap", "local-registry-hosting", "--namespace=kube-public", "-o", "json"); err == nil {
-			c.cfg.Push, c.cfg.Pull = hosting(js)
-		}
+		c.registry(ctx)
 	}
 	if c.cfg.Push == "" {
-		return out, badf("the cluster does not say which registry it uses; give one with --registry, as in ghcr.io/NAME")
+		return out, c.noRegistry()
 	}
 	if c.cfg.Pull == "" {
 		c.cfg.Pull = c.cfg.Push
@@ -240,16 +274,8 @@ func (s *clusters) add(ctx context.Context, q api.ClusterRequest) (api.Cluster, 
 	if !registryRE.MatchString(c.cfg.Push) || !registryRE.MatchString(c.cfg.Pull) {
 		return out, badf("%q is not a registry address", c.cfg.Push)
 	}
-	if _, err := c.get(ctx, "namespace", c.cfg.Namespace, "-o", "name"); missing(err) {
-		// The strictest of Kubernetes' standard policies, which agents' pods meet.
-		err = c.apply(ctx, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": c.cfg.Namespace,
-			"labels": object{"app.kubernetes.io/managed-by": "agentctl", "pod-security.kubernetes.io/enforce": "restricted"}}})
-		if err != nil {
-			return out, err
-		}
-	}
-	if may, _ := c.do(ctx, "auth", "can-i", "create", "statefulsets"); strings.TrimSpace(may) != "yes" {
-		return out, badf("this kubeconfig may not run things in the namespace %s", c.cfg.Namespace)
+	if err := c.prepare(ctx); err != nil {
+		return out, err
 	}
 	c.measure(ctx)
 	if _, err := c.list(ctx); err != nil {
@@ -257,49 +283,120 @@ func (s *clusters) add(ctx context.Context, q api.ClusterRequest) (api.Cluster, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.all[cc.Name] != nil {
-		return out, badf("there is already a cluster called %q", cc.Name)
+	if old := s.all[cc.Name]; old != nil {
+		switch k := old.cluster.cfg; {
+		case !k.Found:
+			return out, badf("there is already a cluster called %q", cc.Name)
+		case k.UID != c.cfg.UID:
+			return out, badf("%q is another cluster, found on this host; choose a different name", cc.Name)
+		case k.Namespace != c.cfg.Namespace && len(old.store.everything()) > 0:
+			return out, badf("%s has agents in the namespace %s, so that cannot change", cc.Name, k.Namespace)
+		}
 	}
-	s.all[cc.Name] = x
-	if err := s.save(); err != nil {
-		delete(s.all, cc.Name)
+	for name, other := range s.all {
+		if k := other.cluster.cfg; name != cc.Name && k.Found && k.UID == c.cfg.UID {
+			if len(other.store.everything()) > 0 {
+				return out, badf("this cluster is on the list as %s and has agents there; use that name", name)
+			}
+			if err := s.forget(name); err != nil {
+				return out, err
+			}
+		}
+	}
+	hidden := s.hidden
+	s.hidden = slices.DeleteFunc(slices.Clone(hidden), func(h clusterConfig) bool { return h.UID == c.cfg.UID })
+	if err := s.swap(cc.Name, c.cfg); err != nil {
+		s.hidden = hidden
 		return out, err
 	}
-	s.begin(x)
+	x = s.all[cc.Name]
+	x.cluster.contact(ctx, nil) // it just answered
 	if _, err := x.imageID(ctx, DefaultImage); err == nil {
 		x.builds.start("base", false) // so that the first agent does not wait for it
 	}
-	return c.about(), nil
+	return x.cluster.about(), nil
+}
+
+func (c *cluster) noRegistry() error {
+	return badf("the cluster does not say which registry it uses; give one with: agentctl cluster add %s --registry ADDRESS, as in ghcr.io/NAME", c.cfg.Name)
+}
+
+// prepare gets a cluster ready for its first agent.
+func (c *cluster) prepare(ctx context.Context) error {
+	c.mu.Lock()
+	ready := c.ready
+	c.mu.Unlock()
+	if ready {
+		return nil
+	}
+	if c.cfg.Push == "" {
+		return c.noRegistry()
+	}
+	_, err := c.get(ctx, "namespace", c.cfg.Namespace, "-o", "name")
+	if missing(err) {
+		// The strictest of Kubernetes' standard policies, which agents' pods meet.
+		err = c.apply(ctx, object{"apiVersion": "v1", "kind": "Namespace", "metadata": object{"name": c.cfg.Namespace,
+			"labels": object{"app.kubernetes.io/managed-by": "agentctl", "pod-security.kubernetes.io/enforce": "restricted"}}})
+		if err != nil {
+			return err
+		}
+	}
+	// An account that may use the namespace may still not be allowed to look it up.
+	if may, e := c.do(ctx, "auth", "can-i", "create", "statefulsets"); strings.TrimSpace(may) != "yes" {
+		if err == nil {
+			err = e
+		}
+		if err != nil && !strings.Contains(err.Error(), "Forbidden") && strings.TrimSpace(may) != "no" {
+			return badf("the cluster %s does not answer: %v", c.cfg.Name, err)
+		}
+		return badf("this kubeconfig may not run things in the namespace %s", c.cfg.Namespace)
+	}
+	c.mu.Lock()
+	c.ready = true
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *cluster) about() api.Cluster {
-	return api.Cluster{Name: c.cfg.Name, Status: c.host().Status, Context: c.cfg.Context, Namespace: c.cfg.Namespace, Registry: c.cfg.Push, PullRegistry: c.cfg.Pull}
+	return api.Cluster{Name: c.cfg.Name, Status: c.host().Status, Context: c.cfg.Context, Namespace: c.cfg.Namespace, Registry: c.cfg.Push, PullRegistry: c.cfg.Pull, Found: c.cfg.Found}
 }
 
-// drop takes a cluster off the list. It does not touch the cluster.
-func (s *clusters) drop(name string) error {
+// drop takes a cluster off the list. It does not touch the cluster. A discovered
+// one stays off until it is added by hand.
+func (s *clusters) drop(name string) (api.Cluster, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x := s.all[name]
 	if x == nil {
-		return badf("no cluster called %q", name)
+		return api.Cluster{}, badf("this host has no cluster called %q", name)
 	}
 	var left []string
 	for _, r := range x.store.everything() {
 		left = append(left, r.Name)
 	}
 	if len(left) > 0 {
-		return badf("%s still has agents or their data: %s. Delete them first with: agentctl remove %s/NAME --purge", name, strings.Join(left, ", "), name)
+		return api.Cluster{}, badf("%s still has agents or their data: %s. Delete them first with: agentctl remove %s/NAME --purge", name, strings.Join(left, ", "), name)
 	}
+	hidden := s.hidden
+	if cc := x.cluster.cfg; cc.Found {
+		cc.Hidden = true
+		s.hidden = append(slices.Clone(hidden), cc)
+	}
+	if err := s.forget(name); err != nil {
+		s.hidden = hidden
+		return api.Cluster{}, err
+	}
+	return x.cluster.about(), nil
+}
+
+func (s *clusters) forget(name string) error { // the caller holds mu
+	x := s.all[name]
 	delete(s.all, name)
 	if err := s.save(); err != nil {
 		s.all[name] = x
 		return err
 	}
-	if stop := s.stop[name]; stop != nil {
-		stop()
-		delete(s.stop, name)
-	}
+	s.halt(name)
 	if err := os.RemoveAll(x.cfg.Home); err != nil {
 		log.Printf("cluster %s: %v", name, err)
 	}
@@ -338,8 +435,9 @@ func (d *Daemon) capacity() (mb int64, cpus int) {
 	return d.cluster.nodeMB, d.cluster.nodeCPU
 }
 
-// route passes calls for /v1/hosts/CLUSTER/... to that cluster.
-func (s *clusters) route(next http.Handler) http.Handler {
+// route passes calls for /v1/hosts/CLUSTER/... to that cluster, or to the linked
+// host that manages it. Calls from linked hosts are not passed on again.
+func (s *clusters) route(next http.Handler, peer bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The path stays escaped, so that a name cannot pass for more path.
 		if rest, ok := strings.CutPrefix(r.URL.EscapedPath(), "/v1/hosts/"); ok {
@@ -354,6 +452,14 @@ func (s *clusters) route(next http.Handler) http.Handler {
 				r = r.Clone(r.Context())
 				r.URL = &url.URL{Path: path, RawPath: "/v1/" + sub, RawQuery: r.URL.RawQuery}
 				x.cluster.api.ServeHTTP(w, r)
+				return
+			}
+			if k, ok := s.d.links.findCluster(host); ok && sub != "" && !peer {
+				path := "/v1/hosts/" + url.PathEscape(k.name) + "/" + sub
+				if r.URL.RawQuery != "" {
+					path += "?" + r.URL.RawQuery
+				}
+				s.d.links.forward(w, r, k.via, path)
 				return
 			}
 		}

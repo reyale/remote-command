@@ -64,7 +64,8 @@ const usage = `agentctl manages Claude, Codex and Antigravity agents in containe
   agentctl hosts                  machines running agentctl on this network
   agentctl hosts link             print a code that lets another host join
   agentctl hosts join CODE        run on the other host
-  agentctl cluster ls | rm NAME   Kubernetes clusters that this host manages
+  agentctl cluster ls | rm NAME   Kubernetes clusters that this host manages; those
+                                  that run on it are found by themselves
   agentctl cluster add NAME [--kubeconfig FILE] [--context NAME] [--registry ADDRESS]
                                   agents there are NAME/AGENT; -h shows more options
   agentctl fetch CLUSTER/AGENT    bring its commits into the repository you are in
@@ -140,8 +141,13 @@ func run(args []string) error {
 		}
 		if h.Self {
 			name = n
-		} else if h.Kind == "k8s" {
+		} else if h.Kind == "k8s" && h.Via == "" {
 			// This host manages it.
+		} else if h.Kind == "k8s" && cmd == "fetch" {
+			return fmt.Errorf("%s is managed by %s; run this there", host, h.Via)
+		} else if h.Kind == "k8s" && (cmd == "add" || cmd == "setup" || cmd == "attach") {
+			// That host may know it by a shorter name.
+			return overSSH(h.Via, append([]string{cmd, strings.TrimPrefix(name, h.Via+".")}, rest[1:]...))
 		} else if cmd == "add" || cmd == "setup" || cmd == "attach" {
 			return overSSH(host, append([]string{cmd, n}, rest[1:]...))
 		}
@@ -695,6 +701,9 @@ func hosts(c *api.Client, args []string) error {
 			seen = "-"
 		} else if ago := time.Since(h.LastSeen).Round(time.Second); ago > 15*time.Second {
 			seen = ago.String() + " ago"
+		}
+		if h.Via != "" {
+			h.Address = "through " + h.Via
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", h.Name, h.Address, status, seen)
 	}

@@ -76,6 +76,7 @@ type contact struct {
 	memoryMB int64
 	metrics  *api.Metrics
 	cpus     int
+	clusters []api.HostAgents
 }
 
 type links struct {
@@ -538,7 +539,8 @@ type checkMessage struct {
 	MemoryMB int64       `json:"memory_mb"`
 	CPUs     int         `json:"cpus"`
 
-	Metrics *api.Metrics `json:"metrics,omitempty"`
+	Metrics  *api.Metrics     `json:"metrics,omitempty"`
+	Clusters []api.HostAgents `json:"clusters,omitempty"` // that the host manages
 }
 
 func (l *links) greeting() checkMessage {
@@ -740,6 +742,7 @@ func (l *links) check(ctx context.Context, h linkedHost) {
 		l.contacts[h.ID] = c
 	}
 	c.status, c.last, c.memoryMB, c.cpus, c.metrics = "online", time.Now(), m.MemoryMB, m.CPUs, m.Metrics
+	c.clusters = m.Clusters[:min(len(m.Clusters), maxLinked)]
 	if m.Error == "" && c.newer(m.Rev) {
 		c.agents, c.rev, c.updated, c.heard = m.Agents, m.Rev, c.last, 0
 	}
@@ -828,14 +831,10 @@ func (d *Daemon) All(ctx context.Context) []api.HostAgents {
 	for _, h := range d.found.Hosts(time.Now()) {
 		x := api.HostAgents{Host: h, Agents: []api.Agent{}}
 		if k := d.clusters.find(h.ID); k != nil {
-			as, _ := k.cluster.agents(ctx)
-			x.Agents = append(x.Agents, as...)
-			x.Host = k.cluster.host() // it may just have stopped answering
-			x.MemoryMB, _ = k.capacity()
-			k.cluster.mu.Lock()
-			x.CPUs, x.Updated = k.cluster.allCPU, k.cluster.seen
-			k.cluster.mu.Unlock()
-			out = append(out, x)
+			out = append(out, k.cluster.report(ctx))
+		} else if k, ok := d.links.findCluster(h.ID); ok {
+			k.Agents = append(x.Agents, k.Agents...)
+			out = append(out, k.HostAgents)
 		} else if h.Self {
 			x.MemoryMB, x.CPUs, x.Updated = d.hostMB, d.hostCPUs, time.Now()
 			as, err := d.List(ctx)
@@ -1024,7 +1023,7 @@ func (d *Daemon) clusterHandler() http.Handler {
 			own.ServeHTTP(w, r)
 		})
 	}
-	return d.clusters.route(m)
+	return d.clusters.route(m, false)
 }
 
 // hostCalls is what linked hosts may ask about the host itself. Recipes are not
@@ -1075,13 +1074,26 @@ func (l *links) peerHandler() http.Handler {
 		out.MemoryMB, out.CPUs, out.Rev, out.Metrics = l.d.hostMB, l.d.hostCPUs, time.Now().UnixNano(), l.d.sampler.metrics()
 		ctx, cancel := context.WithTimeout(r.Context(), checkTimeout-time.Second)
 		defer cancel()
+		var both sync.WaitGroup
+		both.Go(func() { out.Clusters = l.d.clusters.shared(ctx) })
 		if out.Agents, err = l.d.List(ctx); err != nil {
 			out.Error = err.Error()
 		}
+		both.Wait()
 		reply(w, out, nil)
 	})
 	for _, x := range hostCalls {
 		m.Handle(x[0]+" /v1"+x[1], own)
+	}
+	// The same calls for clusters that this host manages.
+	theirs := l.d.clusters.route(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, badf("%s has no such cluster", l.d.host))
+	}), true)
+	for _, x := range peerCalls {
+		m.Handle(x[0]+" /v1/hosts/{host}/agents/{name}"+x[1], theirs)
+	}
+	for _, x := range append(slices.Clone(hostCalls), [2]string{"GET", "/origin"}) {
+		m.Handle(x[0]+" /v1/hosts/{host}"+x[1], theirs)
 	}
 	m.HandleFunc("GET /v1/peer/recipes/{image}", func(w http.ResponseWriter, r *http.Request) {
 		x, ok := l.d.recipes.get(r.PathValue("image"))

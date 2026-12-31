@@ -45,6 +45,7 @@ type cluster struct {
 	nodeMB  int64 // the largest node's, since an agent runs on one
 	nodeCPU int
 	allCPU  int
+	ready   bool              // the namespace is there
 	last    []api.Agent       // as last listed, for when the cluster is away
 	live    map[string]string // agent -> ID of its running pod
 }
@@ -58,6 +59,9 @@ type clusterConfig struct {
 	Pull       string `json:"pull"` // and as the cluster's nodes do
 	PullSecret string `json:"pull_secret,omitempty"`
 	StorageGB  int    `json:"storage_gb"`
+	UID        string `json:"uid,omitempty"`    // Kubernetes' own ID for it
+	Found      bool   `json:"found,omitempty"`  // discovered, not added by hand
+	Hidden     bool   `json:"hidden,omitempty"` // discovered, but the owner does not want it
 }
 
 const (
@@ -259,6 +263,9 @@ func (c *cluster) host() api.Host {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	h := api.Host{ID: "k8s-" + c.cfg.Name, Name: c.cfg.Name, Address: c.cfg.Context, Linked: true, Kind: "k8s", Status: "connecting", LastSeen: c.seen}
+	if c.cfg.Found {
+		h.Address = "on " + c.d.links.d.host // the context says little
+	}
 	if c.online {
 		h.Status, h.Metrics = "online", c.d.sampler.metrics()
 	} else if c.tried {
@@ -374,6 +381,9 @@ func (c *cluster) usable(id string) error {
 // not there yet, so this is quick for an image that is.
 func (c *cluster) publish(ctx context.Context, id string, out io.Writer) error {
 	ref := c.ref(c.cfg.Push, id)
+	if c.cfg.Push == "" {
+		return c.noRegistry()
+	}
 	if _, err := docker(ctx, "tag", id, ref); err != nil {
 		return err
 	}

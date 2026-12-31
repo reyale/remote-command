@@ -80,7 +80,7 @@ type AddRequest struct {
 // ClusterRequest adds a Kubernetes cluster. Only the first two are required.
 type ClusterRequest struct {
 	Name         string `json:"name"`
-	Kubeconfig   string `json:"kubeconfig"`
+	Kubeconfig   string `json:"kubeconfig,omitempty"`
 	Context      string `json:"context,omitempty"`
 	Namespace    string `json:"namespace,omitempty"`
 	Registry     string `json:"registry,omitempty"`      // where this host sends images
@@ -96,6 +96,7 @@ type Cluster struct {
 	Namespace    string `json:"namespace"`
 	Registry     string `json:"registry"`
 	PullRegistry string `json:"pull_registry"`
+	Found        bool   `json:"found"` // discovered on this host
 }
 
 // Origin is where a repository on this host was cloned from.
@@ -203,6 +204,7 @@ type Host struct {
 	Self     bool      `json:"self"`
 	Linked   bool      `json:"linked"`
 	Kind     string    `json:"kind,omitempty"` // "k8s" for a cluster
+	Via      string    `json:"via,omitempty"`  // linked host that manages the cluster
 	Status   string    `json:"status"`
 	Degraded bool      `json:"degraded"` // low on disk
 	LastSeen time.Time `json:"last_seen"`

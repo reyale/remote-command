@@ -116,6 +116,7 @@ func away(t *testing.T) (*Daemon, *Daemon) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	x.cluster.ready = true
 	d.clusters.all["k"] = x
 	return d, x
 }
@@ -174,7 +175,7 @@ func TestClusterLooksLikeAHost(t *testing.T) {
 			t.Errorf("%s: %d %s", path, code, body)
 		}
 	}
-	if err := d.clusters.drop("k"); err == nil {
+	if _, err := d.clusters.drop("k"); err == nil {
 		t.Error("forgot a cluster that still has an agent")
 	}
 	// Linked hosts and clusters: only the host that manages a cluster can use it.
