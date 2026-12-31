@@ -439,24 +439,46 @@ $("limits-form").onsubmit = async (e) => {
 const elsewhere = (a) => places.filter((h) => h.target && h.id !== a.hostID && (h.self || h.status === "online"));
 
 let moving = null;
+let replacing = ""; // the old copy that the owner was told about
+
+function showOld(old) {
+  replacing = old ? old.check : "";
+  $("move-old").hidden = !old;
+  $("move-ok").textContent = old ? "Replace old copy" : "Move";
+  if (!old) return;
+  const has = [];
+  if (old.unchecked) has.push("It could not be checked for unsaved work.");
+  if (old.changes) has.push(`It has ${old.changes} file${old.changes === 1 ? "" : "s"} with uncommitted changes.`);
+  if (old.commit_count) has.push(`It has ${old.commit_count} commit${old.commit_count === 1 ? "" : "s"} that the agent does not have: ${(old.commits || []).join("; ")}.`);
+  $("move-old").textContent = `There is an old copy of this agent there. ${has.join(" ") || "It has no work that the agent does not have."} It is deleted once the agent has arrived.`;
+}
 function openMove(a) {
   moving = a;
   $("move-title").textContent = `Move ${title(a)}`;
   $("move-to").replaceChildren(...elsewhere(a).map((h) => new Option(h.kind === "k8s" ? `${h.name} (cluster)` : h.name, h.target)));
   $("move-error").textContent = "";
   $("move-ok").disabled = false;
+  showOld(null);
   $("move").showModal();
 }
+$("move-to").onchange = () => {
+  showOld(null);
+  $("move-error").textContent = "";
+};
 $("move-cancel").onclick = () => $("move").close();
 $("move-form").onsubmit = async (e) => {
   e.preventDefault();
   $("move-error").textContent = "";
   $("move-ok").disabled = true;
   try {
-    await call("POST", agentPath(moving, "move"), { target: $("move-to").value });
-    problems.delete(moving.key);
-    $("move").close();
-    refresh();
+    const r = await call("POST", agentPath(moving, "move"), { target: $("move-to").value, replace: replacing });
+    if (r.old) {
+      showOld(r.old);
+    } else {
+      problems.delete(moving.key);
+      $("move").close();
+      refresh();
+    }
   } catch (err) {
     if (err instanceof SignedOut) return showLogin();
     $("move-error").textContent = err.message;

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -25,12 +26,13 @@ import (
 )
 
 // Moving an agent copies its home and its folder to another host or cluster. The
-// agent is off meanwhile. The old copy is only marked as removed, and that before
-// the new one starts, so the two never run at the same time and nothing is lost
-// if a move fails.
+// agent is off meanwhile. The original is marked as removed before the new one
+// starts, so the two never run at the same time, and is only deleted once the new
+// one runs, so nothing is lost if a move fails.
 
 const (
 	moveLimit = 3 * time.Hour
+	startWait = 5 * time.Minute // a cluster may have to load the image first
 	partHome  = "home"
 	partWork  = "work"
 )
@@ -46,6 +48,9 @@ type luggage struct {
 	CPUs     float64 `json:"cpus"`
 	Home     amount  `json:"home"`
 	Work     amount  `json:"work"`
+
+	Commits []string `json:"commits,omitempty"` // its latest, to tell what only an old copy has
+	Replace string   `json:"replace,omitempty"` // from api.MoveRequest
 }
 
 // amount is how much a folder holds. Both sides count, to see that all arrived.
@@ -55,7 +60,8 @@ type amount struct {
 }
 
 type welcome struct {
-	Building bool `json:"building"` // the image is not there yet, so ask again
+	Building bool        `json:"building"`      // the image is not there yet, so ask again
+	Old      *api.Doomed `json:"old,omitempty"` // in the way, and the owner has not agreed to replace it
 }
 
 // moveJob is a move under way, or how the last one ended.
@@ -110,7 +116,7 @@ type destination struct {
 	check func(context.Context, luggage) (welcome, error)
 	send  func(ctx context.Context, contentType string, body io.Reader) error
 	on    func(context.Context) error
-	has   func(context.Context) bool
+	get   func(context.Context) (api.Agent, error)
 }
 
 func (d *Daemon) destination(name, target string) (destination, error) {
@@ -141,7 +147,7 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 			return to.Receive(ctx, name, ct, body)
 		}
 		out.on = func(ctx context.Context) error { return to.SetState(ctx, name, "on") }
-		out.has = func(context.Context) bool { return false } // its answer always gets here
+		out.get = func(ctx context.Context) (api.Agent, error) { return to.Get(ctx, name) }
 		return out, nil
 	}
 	h, _, err := self.links.find(host)
@@ -172,7 +178,7 @@ func (d *Daemon) destination(name, target string) (destination, error) {
 		defer self.links.check(ctx, h) // so that the next listing shows it
 		return call(ctx, "PUT", "/state", api.StateRequest{State: "on"}, nil)
 	}
-	out.has = func(ctx context.Context) bool { return call(ctx, "GET", "", nil, nil) == nil }
+	out.get = func(ctx context.Context) (a api.Agent, err error) { return a, call(ctx, "GET", "", nil, &a) }
 	out.send = func(ctx context.Context, ct string, body io.Reader) error {
 		c, err := self.links.client(h)
 		if err != nil {
@@ -209,31 +215,38 @@ func answer(host string, code int, b []byte, v any) error {
 	return nil
 }
 
-// Move starts moving an agent. target comes from api.Host.
-func (d *Daemon) Move(ctx context.Context, name, target string) error {
+// Move starts moving an agent, unless there is an old copy in the way that the
+// owner has not agreed to replace.
+func (d *Daemon) Move(ctx context.Context, name string, q api.MoveRequest) (api.MoveReply, error) {
+	var none api.MoveReply
 	r, err := d.claudeOnly(name) // others keep their conversations by folder, which is not solved yet
 	if err != nil {
-		return err
+		return none, err
 	}
 	if r.Shared {
-		return badf("%s works in your own folder %s, which cannot be moved with it; add a new agent there instead", name, r.Dir)
+		return none, badf("%s works in your own folder %s, which cannot be moved with it; add a new agent there instead", name, r.Dir)
 	}
 	if j, ok := d.job(name); ok && j.state == "working" {
-		return badf("%s is being signed in", name)
+		return none, badf("%s is being signed in", name)
 	}
-	to, err := d.destination(name, target)
+	to, err := d.destination(name, q.Target)
 	if err != nil {
-		return err
+		return none, err
 	}
-	m := luggage{Type: r.Type, Auth: r.Auth, Dir: r.Dir, Source: r.Source, Image: d.imageName(r.Image), MemoryMB: r.MemoryMB, CPUs: r.CPUs}
-	if _, err := to.check(ctx, m); err != nil {
-		return err
+	m := luggage{Type: r.Type, Auth: r.Auth, Dir: r.Dir, Source: r.Source, Image: d.imageName(r.Image), MemoryMB: r.MemoryMB, CPUs: r.CPUs, Replace: q.Replace}
+	m.Commits = d.commits(ctx, r)
+	w, err := to.check(ctx, m)
+	if err != nil {
+		return none, err
+	}
+	if w.Old != nil {
+		return api.MoveReply{Old: w.Old}, nil
 	}
 	j := &moveJob{to: to.name, state: "working", message: "Getting ready to move to " + to.name}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if old := d.moves[name]; old != nil && old.state == "working" {
-		return badf("%s is already being moved", name)
+		return none, badf("%s is already being moved", name)
 	}
 	if d.moves == nil {
 		d.moves = map[string]*moveJob{}
@@ -242,7 +255,7 @@ func (d *Daemon) Move(ctx context.Context, name, target string) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), moveLimit)
 		defer cancel()
-		note, err := d.move(ctx, name, m, to, j)
+		note, err := d.move(ctx, name, m, to, j, q.Keep)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		j.ended, j.state, j.message = time.Now(), "done", note
@@ -253,7 +266,20 @@ func (d *Daemon) Move(ctx context.Context, name, target string) error {
 			log.Printf("%s: moved to %s", d.label(name), to.name)
 		}
 	}()
-	return nil
+	return none, nil
+}
+
+// commits lists the latest commits in an agent's clone, if they can be read.
+func (d *Daemon) commits(ctx context.Context, r record) []string {
+	id, err := d.anyImage(ctx, r)
+	if err != nil {
+		return nil
+	}
+	out, err := d.box.inWork(ctx, r, id, "git rev-list --all HEAD -n 5000")
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(strings.Fields(out), func(c string) bool { return !commitRE.MatchString(c) })
 }
 
 func (d *Daemon) says(j *moveJob, format string, a ...any) {
@@ -262,7 +288,7 @@ func (d *Daemon) says(j *moveJob, format string, a ...any) {
 	j.message = fmt.Sprintf(format, a...)
 }
 
-func (d *Daemon) move(ctx context.Context, name string, m luggage, to destination, j *moveJob) (string, error) {
+func (d *Daemon) move(ctx context.Context, name string, m luggage, to destination, j *moveJob, keep bool) (string, error) {
 	// All that takes time and can fail comes first, while the agent still works.
 	r, err := d.agent(name)
 	if err != nil {
@@ -279,6 +305,9 @@ func (d *Daemon) move(ctx context.Context, name string, m luggage, to destinatio
 		w, err := to.check(ctx, m)
 		if err != nil {
 			return "", err
+		}
+		if w.Old != nil {
+			return "", badf("the old copy on %s has changed since you were asked; try again", to.name)
 		}
 		if !w.Building {
 			break
@@ -311,7 +340,7 @@ func (d *Daemon) move(ctx context.Context, name string, m luggage, to destinatio
 	err = d.stop(ctx, name)
 	free()
 	if err == nil {
-		err = d.carry(ctx, r, id, m, to, j)
+		err = d.carry(ctx, r, id, &m, to, j)
 	}
 	if err != nil {
 		if e := d.unmove(name); e != nil {
@@ -320,22 +349,90 @@ func (d *Daemon) move(ctx context.Context, name string, m luggage, to destinatio
 		return "", err
 	}
 
-	defer d.lock(name)()
+	free = d.lock(name)
 	wasOn := r.On
 	r.Moving, r.On, r.Failed, r.Removed = false, false, false, true
-	if err := d.store.put(r); err != nil {
-		return "", fmt.Errorf("it is on %s now, turned off, but the old one could not be marked as moved: %w", to.name, err)
-	}
-	if err := d.box.remove(ctx, name); err != nil {
-		log.Printf("%s: %v", d.label(name), err) // it is off, and goes with a purge
-	}
-	if wasOn {
-		d.says(j, "Starting it on %s", to.name)
-		if err := to.on(ctx); err != nil {
-			return fmt.Sprintf("It is on %s now, but did not start: %v", to.name, err), nil
+	err = d.store.put(r)
+	if err == nil {
+		if e := d.box.remove(ctx, name); e != nil {
+			log.Printf("%s: %v", d.label(name), e) // it is off, and goes with a purge
 		}
 	}
-	return "It is on " + to.name + " now.", nil
+	free()
+	if err != nil {
+		return "", fmt.Errorf("it is on %s now, turned off, but the original could not be marked as moved: %w", to.name, err)
+	}
+	stays := fmt.Sprintf("The original is still here, turned off; to delete it: agentctl remove %s --purge", d.label(name))
+	if wasOn {
+		d.says(j, "Starting it on %s", to.name)
+		if err := d.arrives(ctx, to); err != nil {
+			return fmt.Sprintf("It is on %s now, but does not run yet: %v. %s", to.name, err, stays), nil
+		}
+	}
+	note := "It is on " + to.name + " now."
+	if keep {
+		return note + " " + stays, nil
+	}
+	d.says(j, "Deleting the original")
+	if err := d.leaveNothing(ctx, r, id, m); err != nil {
+		log.Printf("%s: the original stays: %v", d.label(name), err)
+		return fmt.Sprintf("%s %s. It was not deleted because %v", note, stays, err), nil
+	}
+	return note, nil
+}
+
+// arrives turns the agent on at its new place and waits until it runs.
+func (d *Daemon) arrives(ctx context.Context, to destination) error {
+	if err := to.on(ctx); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
+	for last := "nothing heard from it"; ; {
+		if a, err := to.get(ctx); err == nil {
+			if a.State == "running" {
+				return nil
+			}
+			last = "it is " + a.State
+			if a.Note != "" {
+				last += " (" + a.Note + ")"
+			}
+			if a.State == "failed" || a.State == "off" {
+				return errors.New(last)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New(last)
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// leaveNothing deletes the original of an agent that has moved, unless it is not
+// what was sent any more.
+func (d *Daemon) leaveNothing(ctx context.Context, sent record, id string, m luggage) error {
+	defer d.lock(sent.Name)()
+	r, ok := d.store.get(sent.Name)
+	if !ok || r != sent {
+		return errors.New("it was used again")
+	}
+	if !d.ownsDir(r) {
+		return errors.New("its folder is not one that agentctl made")
+	}
+	for _, o := range d.store.everything() {
+		if o.Name != r.Name && (within(o.Dir, r.Dir) || within(r.Dir, o.Dir)) {
+			return fmt.Errorf("the agent %s uses its folder too", o.Name)
+		}
+	}
+	now, err := d.amount(ctx, r, id, partWork, ".")
+	if err != nil {
+		return err
+	}
+	if now != m.Work {
+		return errors.New("its folder has changed since it was copied")
+	}
+	return d.erase(ctx, r, true)
 }
 
 // unmove puts an agent back as it was before a move that failed.
@@ -356,12 +453,12 @@ func (d *Daemon) unmove(name string) error {
 	return d.SetState(context.Background(), name, "on")
 }
 
-const weighScript = `find . -mindepth 1 ! -type s -printf '%y %s\n' | awk '{ n++; if ($1 == "f") b += $2 } END { printf "%.0f %.0f\n", n, b }'`
+const weighScript = `cd "$1" && find . -mindepth 1 ! -type s -printf '%y %s\n' | awk '{ n++; if ($1 == "f") b += $2 } END { printf "%.0f %.0f\n", n, b }'`
 
-func (d *Daemon) amount(ctx context.Context, r record, id, part string) (amount, error) {
+func (d *Daemon) amount(ctx context.Context, r record, id, part, dir string) (amount, error) {
 	var b bytes.Buffer
 	var a amount
-	err := d.box.stream(ctx, r, id, part, false, nil, &b, "sh", "-c", weighScript)
+	err := d.box.stream(ctx, r, id, part, false, nil, &b, "sh", "-c", weighScript, "sh", dir)
 	if err == nil {
 		_, err = fmt.Sscan(b.String(), &a.Files, &a.Bytes)
 	}
@@ -372,22 +469,22 @@ func (d *Daemon) amount(ctx context.Context, r record, id, part string) (amount,
 }
 
 func (d *Daemon) weigh(ctx context.Context, r record, id string, m *luggage) (err error) {
-	if m.Home, err = d.amount(ctx, r, id, partHome); err == nil {
-		m.Work, err = d.amount(ctx, r, id, partWork)
+	if m.Home, err = d.amount(ctx, r, id, partHome, "."); err == nil {
+		m.Work, err = d.amount(ctx, r, id, partWork, ".")
 	}
 	return err
 }
 
 // carry copies an agent that is off. The body is a luggage in JSON and two tar
 // archives, as parts of one request, so that it arrives whole or not at all.
-func (d *Daemon) carry(ctx context.Context, r record, id string, m luggage, to destination, j *moveJob) error {
+func (d *Daemon) carry(ctx context.Context, r record, id string, m *luggage, to destination, j *moveJob) error {
 	if c := d.cluster; c != nil { // a new tool pod, which has its whole life before it
 		if err := c.dropTool(ctx, r.Name); err != nil {
 			return err
 		}
 		defer c.dropTool(context.Background(), r.Name)
 	}
-	if err := d.weigh(ctx, r, id, &m); err != nil {
+	if err := d.weigh(ctx, r, id, m); err != nil {
 		return err
 	}
 	d.mu.Lock()
@@ -431,7 +528,7 @@ func (d *Daemon) carry(ctx context.Context, r record, id string, m luggage, to d
 	}
 	if err != nil && strings.HasPrefix(err.Error(), "lost contact") {
 		// It may have arrived, with only the answer lost.
-		if to.has(context.Background()) {
+		if _, e := to.get(context.Background()); e == nil {
 			return nil
 		}
 	}
@@ -468,9 +565,13 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 	if !nameRE.MatchString(name) || m.Type != "claude" || m.Auth != api.AuthAccount && m.Auth != api.AuthAPIKey {
 		return r, badf("that is not an agent that can be moved")
 	}
-	if old, ok := d.store.get(name); ok && old.Removed {
+	old, known := d.store.get(name)
+	replace := known && old.Removed && old.Type == m.Type && d.ownsDir(old)
+	if replace {
+		// Its place is taken over; see Expect for asking the owner first.
+	} else if known && old.Removed {
 		return r, badf("%s still has the data of an agent called %s that was removed or moved away; delete it first with: agentctl remove %s/%s --purge", d.host, name, d.host, name)
-	} else if ok {
+	} else if known {
 		return r, badf("%s already has an agent called %s", d.host, name)
 	}
 	if m.Image != "base" {
@@ -514,6 +615,9 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 			return r, badf("it has %d MB of files, and %s has only %d MB of disk space left", need, d.host, left)
 		}
 	}
+	if replace {
+		return r, nil
+	}
 	if _, err := os.Lstat(r.Dir); err == nil {
 		return r, badf("%s already exists on %s", r.Dir, d.host)
 	}
@@ -523,11 +627,38 @@ func (d *Daemon) arrival(ctx context.Context, name string, m luggage) (record, e
 	return r, nil
 }
 
+// inTheWay describes an old copy that the owner has not agreed to replace, or not
+// as it is now. Commits that the arriving agent has too are left out.
+func (d *Daemon) inTheWay(ctx context.Context, name string, m luggage) (*api.Doomed, error) {
+	old, ok := d.store.get(name)
+	if !ok {
+		return nil, nil
+	}
+	p, err := d.doomed(ctx, old)
+	if err != nil || p.Check == m.Replace {
+		return nil, err
+	}
+	kept := p.Commits
+	p.Commits = nil
+	for _, c := range kept {
+		short, _, _ := strings.Cut(c, " ")
+		if slices.ContainsFunc(m.Commits, func(full string) bool { return strings.HasPrefix(full, short) }) {
+			p.CommitCount--
+		} else {
+			p.Commits = append(p.Commits, c)
+		}
+	}
+	return &p, nil
+}
+
 // Expect says whether an agent can come here, and builds its image if needed.
 func (d *Daemon) Expect(ctx context.Context, name string, m luggage) (welcome, error) {
 	r, err := d.arrival(ctx, name, m)
 	if err != nil {
 		return welcome{}, err
+	}
+	if old, err := d.inTheWay(ctx, name, m); err != nil || old != nil {
+		return welcome{Old: old}, err
 	}
 	recipe, err := d.needsBuild(ctx, r.Image)
 	if err != nil {
@@ -578,23 +709,40 @@ func (d *Daemon) Receive(ctx context.Context, name, contentType string, body io.
 	if err != nil {
 		return err
 	}
-	if err := d.box.room(ctx, r, id); err != nil {
+	old, replace := d.store.get(name)
+	if p, err := d.inTheWay(ctx, name, m); err != nil {
 		return err
+	} else if p != nil {
+		return badf("the old copy on %s has changed since you were asked; try again", d.host)
+	}
+	if err := d.box.room(ctx, r, id, !replace); err != nil {
+		return err
+	}
+	python := func(part, script string, args ...string) error {
+		return d.box.stream(ctx, r, id, part, true, nil, nil, append([]string{"python3", "-I", "-c", script}, args...)...)
 	}
 	// If the daemon stops half way, this is what the owner can purge.
 	part := r
 	part.Auth, part.Removed = "", true
+	if replace {
+		part = old // stays as it is until all of the new one is here
+	}
 	defer func() {
 		if err == nil {
 			return
 		}
-		bg := context.Background()
-		derr := d.box.deleteHome(bg, name)
-		if d.cluster == nil {
-			derr = errors.Join(derr, deleteTree(r.Dir))
-		}
-		if derr == nil {
-			derr = d.store.drop(name)
+		ctx = context.Background() // for python as well
+		var derr error
+		if replace {
+			derr = errors.Join(python(partHome, clearIncoming), python(partWork, clearIncoming))
+		} else {
+			derr = d.box.deleteHome(ctx, name)
+			if d.cluster == nil {
+				derr = errors.Join(derr, deleteTree(r.Dir))
+			}
+			if derr == nil {
+				derr = d.store.drop(name)
+			}
 		}
 		if derr != nil {
 			log.Printf("%s: cleaning up after a move that failed: %v", d.label(name), derr)
@@ -611,11 +759,13 @@ func (d *Daemon) Receive(ctx context.Context, name, contentType string, body io.
 		if err != nil {
 			return err
 		}
-		// A new volume starts with some files from the image.
-		if err := d.box.stream(ctx, r, id, x.part, true, p, nil, "sh", "-c", "find . -mindepth 1 -delete && exec tar -xpf - --no-same-owner"); err != nil {
+		if err := python(x.part, clearIncoming); err != nil { // left by an attempt that was cut short
+			return err
+		}
+		if err := d.box.stream(ctx, r, id, x.part, true, p, nil, "sh", "-c", "mkdir "+incoming+" && exec tar -C "+incoming+" -xpf - --no-same-owner"); err != nil {
 			return fmt.Errorf("unpacking it: %w", err)
 		}
-		got, err := d.amount(ctx, r, id, x.part)
+		got, err := d.amount(ctx, r, id, x.part, incoming)
 		if err != nil {
 			return err
 		}
@@ -626,11 +776,57 @@ func (d *Daemon) Receive(ctx context.Context, name, contentType string, body io.
 	if _, err := in.NextPart(); err != io.EOF {
 		return errors.New("the copy broke off")
 	}
-	if err := d.box.stream(ctx, r, id, partHome, true, nil, nil, "python3", "-I", "-c", rehome, m.Dir, r.Dir); err != nil {
+	// All of it is here. Only now does what was there before go: an old copy, or
+	// the files that a new volume gets from the image.
+	for _, p := range []string{partHome, partWork} {
+		if err := python(p, settle); err != nil {
+			return fmt.Errorf("putting it in place: %w", err)
+		}
+	}
+	if err := python(partHome, rehome, m.Dir, r.Dir); err != nil {
 		return fmt.Errorf("fitting it to its new folder: %w", err)
 	}
 	return d.store.put(r)
 }
+
+// What arrives is first put in a folder of this name, next to what is there.
+const incoming = ".agentctl-incoming"
+
+const treeTools = `
+import os, shutil, stat
+new = "` + incoming + `"
+def writable(p):
+    if stat.S_ISDIR(os.lstat(p).st_mode):
+        os.chmod(p, 0o700)
+def delete(p):
+    if not os.path.lexists(p):
+        return
+    if os.path.islink(p) or not os.path.isdir(p):
+        return os.unlink(p)
+    writable(p)
+    for root, dirs, _ in os.walk(p):
+        for d in dirs:
+            writable(os.path.join(root, d))
+    shutil.rmtree(p)
+`
+
+const clearIncoming = treeTools + `
+delete(new)
+`
+
+const settle = treeTools + `
+for n in os.listdir("."):
+    if n != new:
+        delete(n)
+for n in os.listdir(new):
+    p = os.path.join(new, n)
+    mode = os.lstat(p).st_mode
+    writable(p) # or a read-only folder could not change place
+    os.rename(p, n)
+    if stat.S_ISDIR(mode):
+        os.chmod(n, stat.S_IMODE(mode))
+delete(new)
+`
 
 // rehome tells Claude that its folder has moved: it keeps conversations and the
 // owner's trust under the folder's path.
@@ -689,7 +885,10 @@ func (e dockerEngine) stream(ctx context.Context, r record, id, part string, wri
 		"--mount", mount, "--workdir", dir, "--entrypoint", cmd[0], id}, cmd[1:]...)...)
 }
 
-func (e dockerEngine) room(_ context.Context, r record, _ string) error {
+func (e dockerEngine) room(_ context.Context, r record, _ string, fresh bool) error {
+	if !fresh {
+		return nil
+	}
 	if err := os.MkdirAll(filepath.Dir(r.Dir), 0o755); err != nil {
 		return err
 	}
@@ -713,18 +912,21 @@ func (c *cluster) stream(ctx context.Context, r record, id, part string, _ bool,
 	return pipe(ctx, in, out, c.kubectl, c.args(argv)...)
 }
 
-func (c *cluster) room(ctx context.Context, r record, id string) error {
+func (c *cluster) room(ctx context.Context, r record, id string, fresh bool) error {
 	if err := c.free(ctx, r.Name); err != nil {
 		return err // someone else's, so nothing here may be cleaned up
 	}
-	err := deleteTree(c.staging(r.Name))
+	var err error
+	if fresh {
+		err = deleteTree(c.staging(r.Name))
+	}
 	if err == nil {
 		err = c.withTool(ctx, r, id)
 	}
 	if err == nil {
 		_, err = c.inTool(ctx, r.Name, "", "mkdir", "-p", r.Dir)
 	}
-	if err != nil {
+	if err != nil && fresh {
 		if e := c.deleteHome(context.Background(), r.Name); e != nil {
 			log.Printf("%s: %v", c.d.label(r.Name), e)
 		}

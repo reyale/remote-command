@@ -54,6 +54,15 @@ const (
 // MoveRequest names where an agent goes, by api.Host.Target.
 type MoveRequest struct {
 	Target string `json:"target"`
+	// Replace allows deleting an old copy of the agent there. It is the Check of
+	// the Doomed that the owner was shown.
+	Replace string `json:"replace,omitempty"`
+	Keep    bool   `json:"keep,omitempty"` // leave the original behind, turned off
+}
+
+// MoveReply has the old copy that is in the way, if any. Then nothing was started.
+type MoveReply struct {
+	Old *Doomed `json:"old,omitempty"`
 }
 
 type MoveStatus struct {

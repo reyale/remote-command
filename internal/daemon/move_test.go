@@ -61,7 +61,7 @@ func TestMoveRefusals(t *testing.T) {
 	r, _ := b.store.get("blog")
 	r.Removed = true
 	b.store.put(r)
-	if got := move(two); !strings.Contains(got, "remove two/blog --purge") {
+	if got := move(two); !strings.Contains(got, "remove two/blog --purge") { // it has no clone that agentctl made
 		t.Error(got)
 	}
 	// Nobody touches an agent while it is on the move.

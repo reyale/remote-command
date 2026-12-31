@@ -19,6 +19,8 @@ func migrate(c *api.Client, name string, args []string) error {
 		return errors.New("usage: agentctl migrate NAME HOST_OR_CLUSTER")
 	}
 	f := flag.NewFlagSet("migrate", flag.ContinueOnError)
+	replace := f.Bool("replace", false, "delete an old copy of the agent there without asking")
+	keep := f.Bool("keep", false, "leave the original behind, turned off")
 	yes := f.Bool("yes", false, "do not ask, even if the agent is busy")
 	if err := parse(f, args[1:]); err != nil {
 		return err
@@ -43,8 +45,41 @@ func migrate(c *api.Client, name string, args []string) error {
 			return errors.New("nothing was moved")
 		}
 	}
-	if err := c.Do("POST", api.AgentPath(name, "move"), api.MoveRequest{Target: to.Target}, nil); err != nil {
+	q := api.MoveRequest{Target: to.Target, Keep: *keep}
+	var r api.MoveReply
+	if err := c.Do("POST", api.AgentPath(name, "move"), q, &r); err != nil {
 		return err
+	}
+	if r.Old != nil {
+		fmt.Printf("%s has an old copy of this agent, in %s.\n", to.Name, r.Old.Dir)
+		if r.Old.Unchecked != "" {
+			fmt.Println("  Could not check it for unsaved work:", r.Old.Unchecked)
+		}
+		if r.Old.Changes > 0 {
+			fmt.Printf("  Files with changes that are not committed: %d\n", r.Old.Changes)
+		}
+		if r.Old.CommitCount > 0 {
+			fmt.Printf("  Commits that the agent does not have: %d\n", r.Old.CommitCount)
+			for _, s := range r.Old.Commits {
+				fmt.Println("   ", s)
+			}
+		}
+		if !*replace {
+			if !interactive() {
+				return errors.New("nothing was moved; use --replace to delete the old copy once the agent has arrived")
+			}
+			s, err := ask(bufio.NewReader(os.Stdin), "Delete it once the agent has arrived there? [y/N] ")
+			if err != nil || (s != "y" && s != "yes") {
+				return errors.New("nothing was moved")
+			}
+		}
+		q.Replace, r = r.Old.Check, api.MoveReply{}
+		if err := c.Do("POST", api.AgentPath(name, "move"), q, &r); err != nil {
+			return err
+		}
+		if r.Old != nil {
+			return errors.New("nothing was moved: the old copy has just changed; try again")
+		}
 	}
 	last := ""
 	for lost := 0; ; time.Sleep(time.Second) {
@@ -76,6 +111,5 @@ func migrate(c *api.Client, name string, args []string) error {
 		short = to.Name + "/" + short
 	}
 	fmt.Printf("From now on it is %s\n", short)
-	fmt.Printf("The old copy is kept, turned off. Once you are happy with the new one: agentctl remove %s --purge\n", name)
 	return nil
 }

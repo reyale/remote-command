@@ -239,10 +239,17 @@ func TestMoveInACluster(t *testing.T) { // from the host into it, and back
 		return strings.TrimSpace(out)
 	}
 	talk := in(d, `echo draft > "$AGENT_DIR/draft"; cat ~/.agentctl/session`)
-	move := func(from, to *Daemon, target string) {
+	move := func(from, to *Daemon, target string, keep bool) {
 		t.Helper()
-		if err := from.Move(ctx, "a", target); err != nil {
-			t.Fatal(err)
+		q, err := from.Move(ctx, "a", api.MoveRequest{Target: target, Keep: keep})
+		if err == nil && q.Old != nil { // from the time before
+			if q.Old.CommitCount != 0 {
+				t.Errorf("%+v", q.Old)
+			}
+			q, err = from.Move(ctx, "a", api.MoveRequest{Target: target, Replace: q.Old.Check, Keep: keep})
+		}
+		if err != nil || q.Old != nil {
+			t.Fatal(q, err)
 		}
 		until(t, "the move ends", 2*time.Minute, func() bool { s, _ := from.moveStatus("a"); return s.State != "working" })
 		if s, _ := from.moveStatus("a"); s.State != "done" {
@@ -252,14 +259,15 @@ func TestMoveInACluster(t *testing.T) { // from the host into it, and back
 		if got := in(to, `cat "$AGENT_DIR/draft" ~/.agentctl/session`); got != "draft\n"+talk {
 			t.Errorf("arrived with %q", got)
 		}
-		q, err := from.Doomed(ctx, "a")
-		if err == nil {
-			err = from.Purge(ctx, "a", q.Check)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
-	move(d, x, d.links.id()+"/k")
-	move(x, d, d.links.id())
+	move(d, x, d.links.id()+"/k", false)
+	if _, ok := d.store.get("a"); ok {
+		t.Error("the original was left behind")
+	}
+	move(x, d, d.links.id(), true)
+	move(d, x, d.links.id()+"/k", false) // over the old copy in the cluster
+	move(x, d, d.links.id(), false)
+	if left, err := x.cluster.get(ctx, "statefulsets,pods,persistentvolumeclaims", "-o", "name"); err != nil || strings.TrimSpace(left) != "" {
+		t.Errorf("left behind: %s %v", left, err)
+	}
 }

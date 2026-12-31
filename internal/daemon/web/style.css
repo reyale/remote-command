@@ -63,7 +63,8 @@ dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--c
 dialog::backdrop { background: rgb(0 0 0 / .45); }
 #confirm p { margin-top: 8px; }
 .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-#limits .hint, #move .hint { margin-top: 12px; }
+#limits .hint, #move .hint, #move-old { margin-top: 12px; }
+#move-old { overflow-wrap: anywhere; }
 #screen { width: min(1100px, calc(100vw - 24px)); max-width: none; padding: 16px; }
 #screen[open] { display: flex; flex-direction: column; height: calc(100dvh - 24px); max-height: none; }
 #screen-note { color: var(--soft); font-size: .9375rem; margin-top: 8px; }

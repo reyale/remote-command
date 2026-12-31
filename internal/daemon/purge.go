@@ -163,10 +163,16 @@ func (d *Daemon) Purge(ctx context.Context, name, check string) error {
 	if err := d.store.put(r); err != nil {
 		return err
 	}
+	return d.erase(ctx, r, now.DeletesDir)
+}
+
+// erase deletes what is left of an agent that is off and has no container.
+func (d *Daemon) erase(ctx context.Context, r record, dir bool) error {
+	name := r.Name
 	if err := d.box.deleteHome(ctx, name); err != nil {
 		return err
 	}
-	if now.DeletesDir && d.cluster == nil { // in a cluster it went with the home
+	if dir && d.cluster == nil { // in a cluster it went with the home
 		if err := deleteTree(r.Dir); err != nil {
 			return err
 		}

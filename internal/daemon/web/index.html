@@ -108,7 +108,8 @@
     <h2 id="move-title"></h2>
     <label for="move-to">Move to</label>
     <select id="move-to" required></select>
-    <p class="hint">Its login, conversations and files go with it. It is off while they are copied, and anything it is doing now is interrupted. The old copy is kept, turned off.</p>
+    <p class="hint">Its login, conversations and files go with it. It is off while they are copied, and anything it is doing now is interrupted. The original is deleted once the agent runs there.</p>
+    <p id="move-old" role="status" hidden></p>
     <p class="error" id="move-error" role="alert"></p>
     <div class="buttons"><button type="button" id="move-cancel">Cancel</button><button class="primary" id="move-ok">Move</button></div>
   </form>

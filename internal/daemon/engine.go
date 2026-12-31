@@ -41,9 +41,10 @@ type engine interface {
 	deleteHome(ctx context.Context, name string) error
 
 	// For moving agents: stream runs a command in the agent's home or folder, and
-	// room makes empty ones for an agent that is new here.
+	// room makes sure that these exist. If they are new and that fails, it leaves
+	// nothing behind.
 	stream(ctx context.Context, r record, id, part string, write bool, in io.Reader, out io.Writer, cmd ...string) error
-	room(ctx context.Context, r record, id string) error
+	room(ctx context.Context, r record, id string, fresh bool) error
 }
 
 var errLater = errors.New("the new limits apply from the next restart")

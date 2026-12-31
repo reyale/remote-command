@@ -140,9 +140,12 @@ The website has a **Move** button for the same.
   carries on with the conversation it had.
 - It is off while its files are copied, directly between the two hosts and encrypted. If
   that fails, it is turned on again where it was.
-- The old copy stays, turned off, until you delete it with `agentctl remove NAME
-  --purge`. Do not turn both on: they share a login. An agent can only move back after
-  the old copy is deleted.
+- The original is deleted once all files are accounted for on the other side and the
+  agent runs there. If it does not start, or the original's folder changed meanwhile, the
+  original stays, turned off, and you are told. `--keep` always leaves it. Do not turn
+  both on: they share a login.
+- If there is an old copy where it goes, you are told what that has that the agent lacks,
+  and can have it replaced.
 - This works for Claude agents with a clone of their own. An agent that shares one of
   your folders (`--dir`) stays where it is.
 
