@@ -50,7 +50,7 @@ const looks = {
   "stopped outside agentctl": "warn",
   "started outside agentctl": "warn",
   starting: "warn",
-  moving: "warn",
+  moving: "move",
   "building image": "warn",
   "image build failed": "bad",
 };
@@ -130,6 +130,7 @@ function render(hosts) {
   const waiting = all.filter((a) => a.live && a.activity === "waiting for you").length;
   $("summary").textContent = `${n} of ${all.length} running${waiting ? ` · ${waiting} waiting for you` : ""}`;
   renderHealth(hosts, all);
+  markMoves();
   renderNow(all);
   arrive(all);
   document.title = `${waiting ? `(${waiting}) ` : ""}${host.name} · agentctl`;
@@ -179,7 +180,7 @@ function renderAgents(list, agents) {
     };
     const shown = a.activity || a.state;
     set(".state span", doing || (a.live ? shown : `was ${shown}`));
-    el.querySelector(".state").className = `state ${doing || !a.live ? "" : looks[shown] || ""}`;
+    el.querySelector(".state").className = `state ${doing === "moving…" ? "move" : doing || !a.live ? "" : looks[shown] || ""}`;
     const signIn = a.auth === "account" ? "remote control" : a.auth === "apikey" ? "API key, no remote control" : "not signed in";
     // Limits come a moment after an agent on another host is first heard of.
     const using = a.live && a.used_memory_mb;
@@ -421,7 +422,34 @@ async function loadWork() {
   renderWork();
 }
 
+// markMoves colours the hosts that an agent is moving between, and the agent.
+function markMoves() {
+  const moves = work.filter((w) => w.kind === "move" && !w.ended);
+  const health = $("health").children;
+  places.forEach((h, i) => {
+    const target = h.target || h.id;
+    const out = moves.filter((w) => w.target === target).map((w) => w.name);
+    const into = moves.filter((w) => w.to_target === target).map((w) => w.name);
+    const text = [out.length && `sending ${out.join(", ")}`, into.length && `receiving ${into.join(", ")}`].filter(Boolean).join(" · ");
+    for (const el of [groups.get(h.id), health[i]]) {
+      if (!el) continue;
+      const was = el.classList.contains("moving");
+      el.classList.toggle("moving", !!text);
+      const state = el.querySelector(".state");
+      if (text) {
+        state.className = "state move";
+        state.lastElementChild.textContent = text;
+      } else if (was) {
+        state.className = "state"; // its own state comes with the next refresh
+        state.lastElementChild.textContent = "";
+      }
+    }
+  });
+  for (const el of cards.values()) el.classList.toggle("moving", el.agent.state === "moving");
+}
+
 function renderWork() {
+  markMoves();
   const active = work.filter((w) => !w.ended);
   const shown = [...active, ...work.filter((w) => w.ended && !cleared.has(workID(w)))];
   $("ongoing").hidden = !active.length;
@@ -468,7 +496,7 @@ function workRow(w) {
     a.href = agentLink(moved ? w.to_target : w.target, w.name);
     top.append(a);
   }
-  const look = w.state === "done" ? "good" : w.state === "failed" ? "bad" : w.state === "waiting for you" ? "warn" : "busy";
+  const look = w.state === "done" ? "good" : w.state === "failed" ? "bad" : w.state === "waiting for you" ? "warn" : w.kind === "move" ? "move" : "busy";
   const word = w.ended ? w.state : w.kind === "build" ? "building" : w.kind === "move" ? "moving" : w.state;
   const state = make("span", "", `state ${look}`);
   state.append(make("i"), word);
