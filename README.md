@@ -18,7 +18,7 @@ manages them all as one. It does not depend on one vendor: Claude, Codex and Ant
 Not everything is built for every agent yet: see
 [what works with which agent](#what-works-with-which-agent).
 
-**How it is built:** [Architecture](#architecture)
+**How it is built:** [Architecture](#architecture) · [Security](#security)
 
 **Using it:** [Install](#install) · [Use](#use) · [Images](#images) · [Kubernetes](#kubernetes) ·
 [Moving an agent](#moving-an-agent) · [Website](#website) · [Notifications](#notifications) ·
@@ -341,19 +341,6 @@ under a name such as `golang-laptop`.
   in and looking at its files then use a short-lived tool pod on its volume.
 - **Load figures** come from `/proc` and the containers' cgroups, read every 5 seconds.
 
-### What protects what
-
-- Agents are treated as untrusted. Containers get no Linux capabilities, no Docker socket,
-  no push credentials and no access to your home folder. What an agent writes for the
-  daemon is checked, and it cannot point the daemon at other files.
-- Limits default to half the host's memory and CPUs per agent.
-- Agents do have internet access, and their containers can reach your local network.
-- The website refuses public addresses and has no calls for sharing folders, writing
-  recipes or changing where notifications go.
-- **Linked hosts trust each other fully.** Taking over one is enough to control the agents
-  on all of them.
-- Anyone who can use the daemon's socket or Docker effectively controls the host.
-
 ### Where to look in the code
 
 | Path | |
@@ -368,6 +355,79 @@ under a name such as `golang-laptop`.
 | `internal/daemon/images.go`, `recipes.go` | building images, sharing recipes |
 | `internal/daemon/move.go`, `jobs.go`, `messages.go`, `activity.go`, `notify.go` | the features above |
 | `images/base` | the standard image, and the scripts inside every agent |
+
+## Security
+
+agentctl is for **one person's own machines on a home network**. It is not built for several
+users who should be kept apart, or for a site on the public internet.
+
+**The idea: do not rely on an agent behaving well.** An agent runs commands, and it reads web
+pages, issues and code that others wrote, which can talk it into things. So the question is not
+whether it can be tricked, but what it can reach when it is. Five rules follow from that:
+
+1. **Agents are contained, you are trusted.** The line that matters runs around each agent,
+   not between you and your own hosts.
+2. **An agent gets what its work needs, and nothing of yours besides.** It has its own login
+   and its own clone of one repository. Your home folder, ssh keys and git credentials stay out.
+3. **You are the way out.** An agent commits, and you review and push. agentctl never
+   turns off an agent's own approval prompts, and it starts Claude in the mode that asks.
+4. **Each way in can do only what it is for.** A cron job's token can start work but not
+   delete an agent. The website can do more, but not share your folders.
+5. **Say what is not protected.** The gaps are listed below, so that you can decide.
+
+### Who is trusted with what
+
+| Who | Can | Cannot |
+| --- | --- | --- |
+| You, on the command line | everything. The daemon's socket is open to your user only | |
+| A linked host | manage all agents, read the host's state, build images, link more hosts, change what linked hosts share: recipes, the website password, notifications | share a folder, or open a shell on the host: attaching from another host uses your ssh login |
+| The website | manage agents, type to them and answer their prompts, delete them | share a folder, write recipes, change where notifications go |
+| A token | see agents, turn them on and off, give them work, read a job's result | answer prompts, press keys, add, move or delete agents |
+| An agent | say what it is doing, list and message other agents | give the daemon commands, or claim to be another agent |
+| Others on the network | see the names and states of agents, and fake them for a moment | change anything |
+
+### How an agent is contained
+
+- **The container.** It does not run as root, has no Linux capabilities and cannot gain any,
+  and does not get the Docker socket. In a cluster, pods meet the "restricted" security standard
+  and have no access to the cluster's API.
+- **Its share of the machine.** Memory, CPUs and the number of processes are limited, by default
+  to half the host's memory and CPUs, so that a runaway agent does not take the host down.
+- **Its files.** It sees its own home and its own clone. Only `--dir` changes that: the agent
+  then works in your real folder, so use it for folders that you would let it change.
+- **What it tells the daemon** is treated as input from a stranger: it is checked, it cannot
+  point the daemon at other files, and the daemon itself fills in who sent a message.
+- **Messages between agents** carry no authority. What one leads an agent to do needs the
+  same approval as anything else.
+
+### How the connections are protected
+
+- **Between hosts:** TLS 1.3, with certificates on both sides from a key that only linked hosts
+  have. Linking takes a code that works once, for 15 minutes.
+- **Website:** HTTPS only, and connections from public addresses are dropped. Five wrong
+  passwords lead to a wait of 15 minutes. Passwords, sessions and tokens are stored as hashes.
+- **Announcements** are neither encrypted nor signed. That is why they are only shown and
+  never acted on.
+- **Notifications** hold names and what happened, nothing from the conversation.
+
+### What is not protected
+
+- **An agent has internet access and can reach your local network.** One that is tricked can
+  send its clone, or its own login, elsewhere. Keep secrets out of repositories that you give
+  to agents, and use a separate network if other devices at home are a concern.
+- **A container is not a virtual machine.** It shares the host's kernel, so a flaw there could
+  let an agent out.
+- **Linked hosts stand or fall together.** Whoever takes over one controls the agents on all of
+  them. After losing one, run `agentctl hosts new-key` and link the others again.
+- **The website's password is worth a lot.** Whoever has it can tell your agents what to do and
+  approve what they ask.
+- **Your user account is the outer wall.** Whoever can use it, or Docker, controls the host.
+  Logins and conversations are not encrypted on disk, and in a cluster, anyone who can read
+  the namespace's volumes can read them.
+- **An agent's clone can be a trap.** Its git settings can make git run programs as you. Run
+  git in your own copy and fetch from the clone, as under [Use](#use).
+- **The vendors are outside of this.** What an agent reads goes to its vendor, and with remote
+  control, whoever can sign in to that account can steer the agent.
 
 ## Install
 
