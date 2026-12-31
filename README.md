@@ -182,7 +182,8 @@ with a link to each agent, and chooses what is sent to your phone. Tapping a mes
 on the phone opens the agent too. Health shows how busy each host and cluster is and
 which agents use the most; tap one to see just its agents.
 
-Agents lists the agents and can turn them on or off, restart them, change their
+Agents lists the agents and can move them, by dragging one to another host or cluster
+or with Move. It can also turn them on or off, restart them, change their
 limits or image, and switch between a Claude agent's conversations. Screen shows an
 agent's terminal and lets you type into it and answer its prompts, so whoever has
 the password can tell your agents what to do. Images shows what is built on each host,

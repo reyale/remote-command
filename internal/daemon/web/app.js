@@ -95,6 +95,7 @@ function render(hosts) {
       groups.set(h.id, g);
     }
     place($("groups"), g, i);
+    g.host = h;
     const live = h.self || h.status === "online";
     foldable(g, `host ${h.id}`, h.name);
     g.querySelector(".state span").textContent = h.error || (h.self ? "this host" : h.kind === "k8s" ? `cluster${h.via ? ` on ${h.via}` : ""} · ${h.status}` : h.status);
@@ -205,6 +206,7 @@ function renderAgents(list, agents) {
     el.querySelector(".move").hidden = a.type !== "claude" || !elsewhere(a).length;
     el.querySelector(".remove").disabled = !a.live || !!doing;
     el.querySelector(".move").disabled = !a.live || !!doing || !a.auth;
+    el.querySelector(".grip").hidden = !draggable(el);
   });
 }
 
@@ -817,15 +819,93 @@ function showOld(old) {
   if (old.commit_count) has.push(`It has ${old.commit_count} commit${old.commit_count === 1 ? "" : "s"} that the agent does not have: ${(old.commits || []).join("; ")}.`);
   $("move-old").textContent = `There is an old copy of this agent there. ${has.join(" ") || "It has no work that the agent does not have."} It is deleted once the agent has arrived.`;
 }
-function openMove(a) {
+function openMove(a, target) {
   moving = a;
   $("move-title").textContent = `Move ${title(a)}`;
   $("move-to").replaceChildren(...elsewhere(a).map((h) => new Option(h.kind === "k8s" ? `${h.name} (cluster)` : h.name, h.target)));
+  if (target) $("move-to").value = target;
   $("move-error").textContent = "";
   $("move-ok").disabled = false;
   showOld(null);
   $("move").showModal();
 }
+// An agent can be dragged to another host: by its header with a mouse, by its grip
+// with a finger, so that the page still scrolls. Browsers have no drag and drop of
+// their own for touch. Dropping it only opens the dialog.
+const draggable = (card) => only === null && !card.querySelector(".move").hidden && !card.querySelector(".move").disabled;
+let drag = null;
+
+$("groups").addEventListener("pointerdown", (e) => {
+  const card = e.target.closest(".agent");
+  const from = e.target.closest(e.pointerType === "mouse" ? ".agent > .fold" : ".grip");
+  if (drag || !card || !from || e.button !== 0 || !draggable(card)) return;
+  drag = { card, agent: card.agent, id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, ghost: null, over: null };
+});
+window.addEventListener("pointermove", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (!drag.ghost) {
+    if (Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 8) return; // still a click
+    lift();
+  }
+  hover();
+});
+window.addEventListener("pointerup", (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const { agent, over, ghost } = drag;
+  drop();
+  if (!ghost) return;
+  // The click that follows would open or close whatever is under the mouse.
+  const swallow = (c) => c.stopPropagation();
+  window.addEventListener("click", swallow, { capture: true, once: true });
+  setTimeout(() => window.removeEventListener("click", swallow, true));
+  if (over) openMove(agent, over.host.target);
+});
+window.addEventListener("pointercancel", (e) => drag && e.pointerId === drag.id && drop());
+window.addEventListener("blur", () => drag && drop());
+window.addEventListener("keydown", (e) => e.key === "Escape" && drag && drop());
+document.addEventListener("selectstart", (e) => drag && e.preventDefault());
+
+function lift() {
+  drag.targets = new Set(elsewhere(drag.agent).map((h) => h.target));
+  drag.ghost = document.createElement("div");
+  drag.ghost.className = "ghost";
+  document.body.append(drag.ghost);
+  document.body.classList.add("dragging");
+  drag.card.classList.add("lifted");
+  for (const g of groups.values()) g.classList.toggle("target", drag.targets.has(g.host.target));
+  const scroll = () => {
+    if (!drag || !drag.ghost) return;
+    const edge = 70;
+    const by = drag.y < edge ? drag.y - edge : drag.y > innerHeight - edge ? drag.y - innerHeight + edge : 0;
+    if (by) {
+      window.scrollBy(0, by / 5);
+      hover();
+    }
+    requestAnimationFrame(scroll);
+  };
+  scroll();
+}
+
+function hover() {
+  const at = document.elementFromPoint(drag.x, drag.y);
+  const g = at && at.closest(".group");
+  drag.over = g && drag.targets.has(g.host.target) ? g : null;
+  for (const x of groups.values()) x.classList.toggle("over", x === drag.over);
+  drag.ghost.textContent = drag.over ? `Move ${drag.agent.name} to ${drag.over.host.name}` : drag.agent.name;
+  drag.ghost.style.left = `${Math.min(drag.x + 12, innerWidth - drag.ghost.offsetWidth - 8)}px`;
+  drag.ghost.style.top = `${drag.y - 44}px`; // where a finger does not cover it
+}
+
+function drop() {
+  if (drag.ghost) drag.ghost.remove();
+  drag.card.classList.remove("lifted");
+  document.body.classList.remove("dragging");
+  for (const g of groups.values()) g.classList.remove("target", "over");
+  drag = null;
+}
+
 $("move-to").onchange = () => {
   showOld(null);
   $("move-error").textContent = "";

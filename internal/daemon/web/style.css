@@ -183,3 +183,11 @@ fieldset .check { margin: 0; padding: 10px 0; align-items: center; }
 .place h3 a:focus-visible { outline: none; }
 .place h3 a:focus-visible::before { outline: 2px solid var(--accent); }
 .place td a { position: relative; }
+.grip { position: relative; z-index: 1; align-self: center; flex: none; width: 14px; height: 20px; margin-left: 2px; cursor: grab; touch-action: none; background: radial-gradient(circle, var(--soft) 1.6px, transparent 2px) 0 0 / 7px 7px; }
+.grip::before { content: ""; position: absolute; inset: -12px -14px; } /* large enough for a finger */
+.dragging, .dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.lifted { opacity: .45; }
+.group.target { outline: 2px dashed var(--soft); outline-offset: 6px; }
+.group.over { outline: 3px solid var(--accent); }
+.ghost { position: fixed; z-index: 10; pointer-events: none; padding: 6px 12px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 500; max-width: calc(100vw - 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent h3 { margin-right: auto; }
